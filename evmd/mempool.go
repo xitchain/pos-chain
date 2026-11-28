@@ -54,9 +54,12 @@ func (app *EVMD) configureEVMMempool(appOpts servertypes.AppOptions, logger log.
 	app.EVMMempool = mempool
 
 	// create ABCI handlers
-	prepareProposalHandler := baseapp.
-		NewDefaultProposalHandler(mempool, NewNoCheckProposalTxVerifier(app.BaseApp)).
-		PrepareProposalHandler()
+	proposalHandler := baseapp.NewDefaultProposalHandler(mempool, NewNoCheckProposalTxVerifier(app.BaseApp))
+	// The SDK default adapter derives each signer from the public key of its
+	// signer info, which a transaction may omit, and panics; this one reads
+	// the transaction's signers and returns the same data otherwise.
+	proposalHandler.SetSignerExtractionAdapter(evmmempool.NewCosmosSignerExtractionAdapter())
+	prepareProposalHandler := proposalHandler.PrepareProposalHandler()
 
 	insertTxHandler := mempool.NewInsertTxHandler(app.TxDecode)
 	reapTxsHandler := mempool.NewReapTxsHandler()
