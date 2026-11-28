@@ -50,21 +50,62 @@ func (suite *StateDBTestSuite) TestAccount() {
 		}},
 		{"empty account", func(ctx sdk.Context, db *statedb.StateDB) {
 			db.CreateAccount(address)
+			// The created account exists, empty, until the commit.
+			suite.Require().Equal(true, db.Exist(address))
+			suite.Require().Equal(true, db.Empty(address))
+			suite.Require().Equal(common.BytesToHash(mocks.EmptyCodeHash), db.GetCodeHash(address))
 			suite.Require().NoError(db.Commit())
 
+			// EIP-161: an account created empty and still empty at the
+			// commit is not written.
 			keeper := db.Keeper().(*mocks.EVMKeeper)
-			acct := keeper.GetAccount(ctx, address)
-			suite.Require().Equal(statedb.NewEmptyAccount(), acct)
-			suite.Require().Empty(acct.Balance)
-			suite.Require().False(acct.HasCodeHash())
+			suite.Require().Nil(keeper.GetAccount(ctx, address))
 
 			db = statedb.New(sdk.Context{}.WithEventManager(sdk.NewEventManager()), keeper, emptyTxConfig)
-			suite.Require().Equal(true, db.Exist(address))
+			suite.Require().Equal(false, db.Exist(address))
 			suite.Require().Equal(true, db.Empty(address))
 			suite.Require().Equal(common.U2560, db.GetBalance(address))
 			suite.Require().Equal([]byte(nil), db.GetCode(address))
-			suite.Require().Equal(common.BytesToHash(mocks.EmptyCodeHash), db.GetCodeHash(address))
+			suite.Require().Equal(common.Hash{}, db.GetCodeHash(address))
 			suite.Require().Equal(uint64(0), db.GetNonce(address))
+		}},
+		{"existing empty account", func(ctx sdk.Context, db *statedb.StateDB) {
+			keeper := db.Keeper().(*mocks.EVMKeeper)
+			suite.Require().NoError(keeper.SetAccount(ctx, address, *statedb.NewEmptyAccount()))
+
+			db.AddBalance(address, uint256.NewInt(0), tracing.BalanceChangeTouchAccount)
+			db.SetNonce(address, 1, tracing.NonceChangeUnspecified)
+			db.SetNonce(address, 0, tracing.NonceChangeUnspecified)
+			suite.Require().NoError(db.Commit())
+
+			// An account that existed before the transaction is never
+			// removed, even if empty.
+			suite.Require().Equal(statedb.NewEmptyAccount(), keeper.GetAccount(ctx, address))
+		}},
+		{"account created in the store during the transaction", func(ctx sdk.Context, db *statedb.StateDB) {
+			// Touched while it did not exist, then created in the store
+			// by something else (a precompile sending coins to it).
+			db.AddBalance(address, uint256.NewInt(0), tracing.BalanceChangeTouchAccount)
+			keeper := db.Keeper().(*mocks.EVMKeeper)
+			suite.Require().NoError(keeper.SetAccount(ctx, address, *statedb.NewEmptyAccount()))
+			suite.Require().NoError(db.Commit())
+			suite.Require().NotNil(keeper.GetAccount(ctx, address))
+		}},
+		{"touched, then given a nonce", func(ctx sdk.Context, db *statedb.StateDB) {
+			db.AddBalance(address, uint256.NewInt(0), tracing.BalanceChangeTouchAccount)
+			db.SetNonce(address, 1, tracing.NonceChangeUnspecified)
+			suite.Require().NoError(db.Commit())
+			keeper := db.Keeper().(*mocks.EVMKeeper)
+			suite.Require().NotNil(keeper.GetAccount(ctx, address))
+			suite.Require().Equal(uint64(1), keeper.GetAccount(ctx, address).Nonce)
+		}},
+		{"touch reverted", func(ctx sdk.Context, db *statedb.StateDB) {
+			snapshot := db.Snapshot()
+			db.AddBalance(address, uint256.NewInt(10), tracing.BalanceChangeUnspecified)
+			db.RevertToSnapshot(snapshot)
+			suite.Require().False(db.Exist(address))
+			suite.Require().NoError(db.Commit())
+			suite.Require().Nil(db.Keeper().(*mocks.EVMKeeper).GetAccount(ctx, address))
 		}},
 		{"self-destruct", func(ctx sdk.Context, db *statedb.StateDB) {
 			// non-exist account.
@@ -143,22 +184,29 @@ func (suite *StateDBTestSuite) TestBalance() {
 		name       string
 		malleate   func(*statedb.StateDB)
 		expBalance *uint256.Int
+		// expAccount is false when the commit must not create an account
+		// (EIP-161: a touched account that stays empty).
+		expAccount bool
 	}{
 		{"add balance", func(db *statedb.StateDB) {
 			db.AddBalance(address, uint256.NewInt(10), tracing.BalanceChangeUnspecified)
-		}, uint256.NewInt(10)},
+		}, uint256.NewInt(10), true},
 		{"sub balance", func(db *statedb.StateDB) {
 			db.AddBalance(address, uint256.NewInt(10), tracing.BalanceChangeUnspecified)
 			// get dirty balance
 			suite.Require().Equal(uint256.NewInt(10), db.GetBalance(address))
 			db.SubBalance(address, uint256.NewInt(2), tracing.BalanceChangeUnspecified)
-		}, uint256.NewInt(8)},
+		}, uint256.NewInt(8), true},
 		{"add zero balance", func(db *statedb.StateDB) {
 			db.AddBalance(address, uint256.NewInt(0), tracing.BalanceChangeUnspecified)
-		}, uint256.NewInt(0)},
+		}, uint256.NewInt(0), false},
 		{"sub zero balance", func(db *statedb.StateDB) {
 			db.SubBalance(address, uint256.NewInt(0), tracing.BalanceChangeUnspecified)
-		}, uint256.NewInt(0)},
+		}, uint256.NewInt(0), false},
+		{"add then sub the whole balance", func(db *statedb.StateDB) {
+			db.AddBalance(address, uint256.NewInt(10), tracing.BalanceChangeUnspecified)
+			db.SubBalance(address, uint256.NewInt(10), tracing.BalanceChangeUnspecified)
+		}, uint256.NewInt(0), false},
 	}
 
 	for _, tc := range testCases {
@@ -172,6 +220,10 @@ func (suite *StateDBTestSuite) TestBalance() {
 			suite.Require().Equal(tc.expBalance, db.GetBalance(address))
 			suite.Require().NoError(db.Commit())
 			// check committed balance too
+			if !tc.expAccount {
+				suite.Require().Nil(keeper.GetAccount(ctx, address))
+				return
+			}
 			suite.Require().Equal(tc.expBalance, keeper.GetAccount(ctx, address).Balance)
 		})
 	}
@@ -201,11 +253,20 @@ func (suite *StateDBTestSuite) TestState() {
 			db.SetState(address, key1, common.Hash{})
 		}, statedb.Storage{}},
 		{"set state even if same as original value (due to possible reverts within precompile calls)", func(db *statedb.StateDB) {
+			// The account exists, as it does after a flush to the
+			// precompile cache context wrote the first value.
+			suite.Require().NoError(db.Keeper().SetAccount(db.GetContext(), address, *statedb.NewEmptyAccount()))
 			db.SetState(address, key1, value1)
 			db.SetState(address, key1, common.Hash{})
 		}, statedb.Storage{
 			key1: common.Hash{},
 		}},
+		{"zero writes to an account that does not exist", func(db *statedb.StateDB) {
+			// EIP-161: nothing to write for an account that is created
+			// empty and holds no storage.
+			db.SetState(address, key1, value1)
+			db.SetState(address, key1, common.Hash{})
+		}, nil},
 		{"set state", func(db *statedb.StateDB) {
 			// check empty initial state
 			suite.Require().Equal(common.Hash{}, db.GetState(address, key1))
@@ -260,14 +321,18 @@ func (suite *StateDBTestSuite) TestCode() {
 		malleate    func(vm.StateDB)
 		expCode     []byte
 		expCodeHash common.Hash
+		// expCommittedCodeHash is the code hash once committed.
+		expCommittedCodeHash common.Hash
 	}{
-		{"non-exist account", func(vm.StateDB) {}, nil, common.Hash{}},
+		{"non-exist account", func(vm.StateDB) {}, nil, common.Hash{}, common.Hash{}},
+		// EIP-161: the empty account is not written, so it does not exist
+		// after the commit.
 		{"empty account", func(db vm.StateDB) {
 			db.CreateAccount(address)
-		}, nil, common.BytesToHash(mocks.EmptyCodeHash)},
+		}, nil, common.BytesToHash(mocks.EmptyCodeHash), common.Hash{}},
 		{"set code", func(db vm.StateDB) {
 			db.SetCode(address, code, 0x0)
-		}, code, codeHash},
+		}, code, codeHash, codeHash},
 	}
 
 	for _, tc := range testCases {
@@ -287,7 +352,7 @@ func (suite *StateDBTestSuite) TestCode() {
 			db = statedb.New(sdk.Context{}.WithEventManager(sdk.NewEventManager()), keeper, emptyTxConfig)
 			suite.Require().Equal(tc.expCode, db.GetCode(address))
 			suite.Require().Equal(len(tc.expCode), db.GetCodeSize(address))
-			suite.Require().Equal(tc.expCodeHash, db.GetCodeHash(address))
+			suite.Require().Equal(tc.expCommittedCodeHash, db.GetCodeHash(address))
 		})
 	}
 }
