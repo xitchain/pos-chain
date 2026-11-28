@@ -100,6 +100,10 @@ type stateObject struct {
 	dirtyCode      bool
 	selfDestructed bool
 	newContract    bool
+	// created is set when the StateDB created the object because no account
+	// existed for its address (see StateDB.createObject), as opposed to an
+	// object loaded from an existing account.
+	created bool
 }
 
 // newObject creates a state object.
@@ -126,6 +130,17 @@ func (s *stateObject) empty() bool {
 	return s.account.Nonce == 0 &&
 		s.account.Balance.Sign() == 0 &&
 		types.IsEmptyCodeHash(s.account.CodeHash)
+}
+
+// hasDirtyStorage reports whether the object holds a non-zero storage value
+// written during the transaction.
+func (s *stateObject) hasDirtyStorage() bool {
+	for _, value := range s.dirtyStorage {
+		if value != (common.Hash{}) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *stateObject) markSelfDestructed() {

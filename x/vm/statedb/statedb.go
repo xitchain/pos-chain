@@ -411,6 +411,7 @@ func (s *StateDB) getOrNewStateObject(addr common.Address) *stateObject {
 // existing account with the given address, otherwise it will be silently overwritten.
 func (s *StateDB) createObject(addr common.Address) *stateObject {
 	obj := newObject(s, addr, Account{})
+	obj.created = true
 	s.journal.append(createObjectChange{account: &addr})
 	s.setStateObject(obj)
 	return obj
@@ -759,6 +760,9 @@ func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
 				return errorsmod.Wrapf(err, "failed to delete account %s", obj.Address())
 			}
 		} else {
+			if s.touchedEmptyAccount(ctx, obj) {
+				continue
+			}
 			if obj.code != nil && obj.dirtyCode {
 				if len(obj.code) == 0 {
 					s.keeper.DeleteCode(ctx, obj.CodeHash())
@@ -781,4 +785,41 @@ func (s *StateDB) commitWithCtx(ctx sdk.Context) error {
 		}
 	}
 	return nil
+}
+
+// touchedEmptyAccount reports whether obj is an account that the transaction
+// only touched, which commitWithCtx then does not write (EIP-161): the
+// StateDB created the object because no account existed for its address,
+// the object is still empty (zero nonce and balance, no code) and holds no
+// storage, and no account exists for the address in ctx either.
+//
+// Every EVM call touches its target: a STATICCALL adds a zero balance to it,
+// and a call to a precompile creates its object. Writing such an object
+// created an auth account, with a new account number, for an address that
+// holds nothing, at the gas price of a cold account access (2,600 gas),
+// about a tenth of the 25,000 gas that Ethereum charges for a call that
+// creates an account. Ethereum deletes touched empty accounts at the end of
+// each transaction instead.
+//
+// An account that existed before the transaction is always written, even if
+// empty: this never deletes a Cosmos account (it may hold other
+// denominations or a public key). So is an account that something else
+// created in ctx during the transaction, such as a precompile sending coins
+// to the address. The check runs on every flush to the precompile cache
+// context as well as on the final commit, so a skipped account never
+// reaches either store, and account numbers are only assigned to accounts
+// that are written.
+func (s *StateDB) touchedEmptyAccount(ctx sdk.Context, obj *stateObject) bool {
+	if !obj.created || !obj.empty() || obj.hasDirtyStorage() {
+		return false
+	}
+	if s.keeper.GetAccount(ctx, obj.Address()) != nil {
+		return false
+	}
+	hasStorage := false
+	s.keeper.ForEachStorage(ctx, obj.Address(), func(_, _ common.Hash) bool {
+		hasStorage = true
+		return false
+	})
+	return !hasStorage
 }
