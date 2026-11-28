@@ -220,7 +220,15 @@ it did, it only no longer creates an account.
   precompile calls are not affected.
 - A precompile call that fails returns the remaining gas, not all of it: a
   caller that passes a fixed gas stipend to a precompile and retries on
-  failure spends that stipend's consumed part on every attempt.
+  failure spends that stipend's consumed part on every attempt. This holds
+  when the EVM call that the precompile makes itself fails, such as the
+  token `transfer` of an ICS-20 transfer of a native ERC-20 token: the
+  failed transfer is charged the gas it used, before refunds (measured: a
+  failed ICS-20 transfer sent with a 2,000,000 gas limit uses 175,741 gas;
+  before, it used all 2,000,000). As in the EVM, a call that runs out of gas
+  or halts on an invalid instruction consumes all the gas it was given; so
+  does an ICS-20 transfer whose token's `balanceOf` query reverts, which no
+  standard ERC-20 token's does.
 - An address that a transaction only touches (a STATICCALL, a zero-value
   call to a precompile, a zero-balance SELFDESTRUCT beneficiary) no longer
   gets a Cosmos account: `x/auth` queries for it return "not found", as
