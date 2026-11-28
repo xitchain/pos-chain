@@ -1025,6 +1025,12 @@ func (app *EVMD) validateValidatorAdmissionGenesis(genesisState GenesisState) er
 				continue
 			}
 
+			// The approved list is canonical (Validate), so an operator
+			// spelled otherwise in a gentx is rejected by name rather than
+			// matched under another spelling.
+			if err := validatoradmissiontypes.ValidateCanonicalOperator(createValidator.ValidatorAddress); err != nil {
+				return fmt.Errorf("Validator Admission: genesis transaction %d: %w", index, err) //nolint:staticcheck // ST1005: the prefix of every admission genesis error
+			}
 			if _, ok := approved[createValidator.ValidatorAddress]; !ok {
 				return fmt.Errorf(
 					"Validator Admission: genesis validator is not approved by Xitcoin: %s",
