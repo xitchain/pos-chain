@@ -185,10 +185,12 @@ func (s *TestSuite) TestSign() {
 
 			responseBz, err := s.backend.Sign(tc.fromAddr, tc.inputBz)
 			if tc.expPass {
-				signature, _, err := s.backend.ClientCtx.Keyring.SignByAddress((sdk.AccAddress)(from.Bytes()), tc.inputBz, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
-				signature[goethcrypto.RecoveryIDOffset] += 27
+				signature, pubKey, err := s.backend.ClientCtx.Keyring.SignByAddress(sdk.AccAddress(from.Bytes()), tc.inputBz, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
 				s.Require().NoError(err)
-				s.Require().Equal((hexutil.Bytes)(signature), responseBz)
+				signature, err = ethsecp256k1.RecoverableSignature(pubKey, ethsecp256k1.SigningDigest(tc.inputBz), signature)
+				s.Require().NoError(err)
+				signature[goethcrypto.RecoveryIDOffset] += 27
+				s.Require().Equal(hexutil.Bytes(signature), responseBz)
 			} else {
 				s.Require().Error(err)
 			}
@@ -235,10 +237,12 @@ func (s *TestSuite) TestSignTypedData() {
 
 			if tc.expPass {
 				sigHash, _, _ := apitypes.TypedDataAndHash(tc.inputTypedData)
-				signature, _, err := s.backend.ClientCtx.Keyring.SignByAddress((sdk.AccAddress)(from.Bytes()), sigHash, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
-				signature[goethcrypto.RecoveryIDOffset] += 27
+				signature, pubKey, err := s.backend.ClientCtx.Keyring.SignByAddress(sdk.AccAddress(from.Bytes()), sigHash, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
 				s.Require().NoError(err)
-				s.Require().Equal((hexutil.Bytes)(signature), responseBz)
+				signature, err = ethsecp256k1.RecoverableSignature(pubKey, sigHash, signature)
+				s.Require().NoError(err)
+				signature[goethcrypto.RecoveryIDOffset] += 27
+				s.Require().Equal(hexutil.Bytes(signature), responseBz)
 			} else {
 				s.Require().Error(err)
 			}

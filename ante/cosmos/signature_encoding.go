@@ -16,12 +16,13 @@ import (
 )
 
 // SignatureEncodingDecorator rejects a Cosmos transaction carrying an
-// eth_secp256k1 signature, alone or as a multisig member, that is not
-// 65 bytes R || S || V with V in {0, 1} or {27, 28}. Signature verification
-// (ethsecp256k1.PubKey.VerifySignature) then accepts exactly one V for the
+// eth_secp256k1 signature, alone or as a multisig member, that is neither
+// 64 bytes R || S (a signature over the sign bytes) nor 65 bytes R || S || V
+// with V 27 or 28 (an EIP-712 signature). Signature verification
+// (ethsecp256k1.PubKey.VerifySignature) then accepts one encoding for the
 // signed content, so a signed transaction has a single valid encoding and a
-// single hash: a 64-byte R || S copy or a copy with another V byte of a
-// broadcast transaction can no longer be included in its place.
+// single hash: a copy of a broadcast transaction with a V byte appended,
+// removed or changed can no longer be included in its place.
 //
 // The decorator reports the encoding error before signature verification,
 // which would reject the transaction anyway, so that wallets see what to fix.

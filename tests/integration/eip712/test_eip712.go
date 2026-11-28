@@ -386,7 +386,7 @@ func (s *TestSuite) verifyEIP712SignatureVerification(expectedSuccess bool, priv
 
 	s.Require().NoError(err)
 
-	sig, err := privKey.Sign(eip712Bytes)
+	sig, err := privKey.SignRecoverable(eip712Bytes)
 	s.Require().NoError(err)
 	// eth_signTypedData_v4 and the Ledger Ethereum app return V 27 or 28.
 	typedDataSig := append(append([]byte{}, sig[:64]...), sig[64]+ethsecp256k1.EIP712RecoveryOffset)
@@ -402,9 +402,10 @@ func (s *TestSuite) verifyEIP712SignatureVerification(expectedSuccess bool, priv
 	s.Require().False(pubKey.VerifySignature(signBytes, sig[:64]))
 
 	// Verify against the signed EIP-712 bytes. This should pass, since it is the message signed
-	// (as a plain message: V 0 or 1).
-	res = pubKey.VerifySignature(eip712Bytes, sig)
+	// (as a plain message: 64 bytes R || S).
+	res = pubKey.VerifySignature(eip712Bytes, sig[:64])
 	s.Require().True(res)
+	s.Require().False(pubKey.VerifySignature(eip712Bytes, sig))
 	s.Require().False(pubKey.VerifySignature(eip712Bytes, typedDataSig))
 
 	// Verify against random bytes to ensure it does not pass unexpectedly (sanity check).

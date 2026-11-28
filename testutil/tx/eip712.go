@@ -8,6 +8,7 @@ import (
 
 	"github.com/xitcoin-xtc/pos-chain"
 	cryptocodec "github.com/xitcoin-xtc/pos-chain/crypto/codec"
+	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 	"github.com/xitcoin-xtc/pos-chain/ethereum/eip712"
 
 	"github.com/cosmos/cosmos-sdk/client"
@@ -136,6 +137,11 @@ func signCosmosEIP712Tx(
 
 	keyringSigner := NewSigner(priv)
 	signature, pubKey, err := keyringSigner.SignByAddress(from, sigHash, signingtypes.SignMode_SIGN_MODE_DIRECT)
+	if err != nil {
+		return nil, err
+	}
+	// An EIP-712 signature carries the recovery ID, as eth_signTypedData_v4 returns it.
+	signature, err = ethsecp256k1.RecoverableSignature(pubKey, sigHash, signature)
 	if err != nil {
 		return nil, err
 	}

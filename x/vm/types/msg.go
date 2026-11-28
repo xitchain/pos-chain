@@ -13,6 +13,7 @@ import (
 	protov2 "google.golang.org/protobuf/proto"
 
 	evmapi "github.com/xitcoin-xtc/pos-chain/api/cosmos/evm/vm/v1"
+	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 
 	errorsmod "cosmossdk.io/errors"
 	sdkmath "cosmossdk.io/math"
@@ -205,7 +206,12 @@ func (msg *MsgEthereumTx) Sign(ethSigner ethtypes.Signer, keyringSigner keyring.
 	tx := msg.AsTransaction()
 	txHash := ethSigner.Hash(tx)
 
-	sig, _, err := keyringSigner.SignByAddress(from, txHash.Bytes(), signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+	sig, pubKey, err := keyringSigner.SignByAddress(from, txHash.Bytes(), signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+	if err != nil {
+		return err
+	}
+	// The keyring returns the 64-byte Cosmos form R || S: add the recovery ID.
+	sig, err = ethsecp256k1.RecoverableSignature(pubKey, txHash.Bytes(), sig)
 	if err != nil {
 		return err
 	}

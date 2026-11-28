@@ -25,11 +25,16 @@ import (
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
 
-func ethSig(v byte) []byte {
+// ethSig returns a 64-byte R || S signature.
+func ethSig() []byte {
 	sig := make([]byte, ethsecp256k1.SignatureLength)
 	sig[0] = 1
-	sig[64] = v
 	return sig
+}
+
+// eip712Sig returns a 65-byte R || S || V signature.
+func eip712Sig(v byte) []byte {
+	return append(ethSig(), v)
 }
 
 func single(sig []byte) *signing.SingleSignatureData {
@@ -69,26 +74,26 @@ func TestCheckSignatureEncoding(t *testing.T) {
 		data   signing.SignatureData
 		errMsg string
 	}{
-		{"V 0", ethKey, single(ethSig(0)), ""},
-		{"V 1", ethKey, single(ethSig(1)), ""},
-		{"V 27 (EIP-712)", ethKey, single(ethSig(27)), ""},
-		{"V 28 (EIP-712)", ethKey, single(ethSig(28)), ""},
-		{"V 2", ethKey, single(ethSig(2)), "V must be 0 or 1 (27 or 28 for EIP-712 signatures), got 2"},
-		{"V 29", ethKey, single(ethSig(29)), "got 29"},
-		{"V 0xff", ethKey, single(ethSig(0xff)), "got 255"},
-		{"64-byte R || S", ethKey, single(ethSig(0)[:64]), "must be 65 bytes (R || S || V), got 64"},
-		{"66 bytes", ethKey, single(append(ethSig(0), 0)), "got 66"},
+		{"64-byte R || S", ethKey, single(ethSig()), ""},
+		{"EIP-712, V 27", ethKey, single(eip712Sig(27)), ""},
+		{"EIP-712, V 28", ethKey, single(eip712Sig(28)), ""},
+		{"65 bytes, V 0 (pre-upgrade keyring form)", ethKey, single(eip712Sig(0)), "a 65-byte eth_secp256k1 signature must be an EIP-712 signature with V 27 or 28, got V 0"},
+		{"65 bytes, V 1", ethKey, single(eip712Sig(1)), "got V 1"},
+		{"65 bytes, V 29", ethKey, single(eip712Sig(29)), "got V 29"},
+		{"65 bytes, V 0xff", ethKey, single(eip712Sig(0xff)), "got V 255"},
+		{"63 bytes", ethKey, single(ethSig()[:63]), "must be 64 bytes (R || S), or 65 bytes (R || S || V) for an EIP-712 signature, got 63"},
+		{"66 bytes", ethKey, single(append(eip712Sig(27), 0)), "got 66"},
 		{"empty", ethKey, single(nil), "got 0"},
-		{"secp256k1 key: left to its own verification", cosmosKey, single(make([]byte, 64)), ""},
-		{"multisig, canonical members", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(0)), 1: single(ethSig(28))}), ""},
-		{"multisig, cosmos member with 64 bytes", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(1)), 2: single(make([]byte, 64))}), ""},
-		{"multisig, 64-byte member", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(0)), 1: single(ethSig(0)[:64])}), "multisig member 1: eth_secp256k1 signature must be 65 bytes"},
-		{"multisig, bad V member", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(7)), 2: single(make([]byte, 64))}), "multisig member 0: eth_secp256k1 signature V must be"},
+		{"secp256k1 key: left to its own verification", cosmosKey, single(make([]byte, 65)), ""},
+		{"multisig, canonical members", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(eip712Sig(28))}), ""},
+		{"multisig, cosmos member", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 2: single(make([]byte, 64))}), ""},
+		{"multisig, member with V 0", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(eip712Sig(0))}), "multisig member 1: a 65-byte eth_secp256k1 signature must be an EIP-712 signature"},
+		{"multisig, 63-byte member", multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()[:63]), 2: single(make([]byte, 64))}), "multisig member 0: eth_secp256k1 signature must be 64 bytes"},
 		{"nested multisig, bad member", nestedKey, multiSig(t, nestedMembers, map[int]signing.SignatureData{
-			0: multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(0)), 1: single(ethSig(0)[:64])}),
-		}), "multisig member 0: multisig member 1: eth_secp256k1 signature must be 65 bytes"},
-		{"nested multisig, canonical", nestedKey, multiSig(t, nestedMembers, map[int]signing.SignatureData{1: single(ethSig(1))}), ""},
-		{"structural mismatch: left to verification", ethKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(0)[:64])}), ""},
+			0: multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(eip712Sig(1))}),
+		}), "multisig member 0: multisig member 1: a 65-byte eth_secp256k1 signature must be an EIP-712 signature"},
+		{"nested multisig, canonical", nestedKey, multiSig(t, nestedMembers, map[int]signing.SignatureData{1: single(ethSig())}), ""},
+		{"structural mismatch: left to verification", ethKey, multiSig(t, members, map[int]signing.SignatureData{0: single(eip712Sig(0))}), ""},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,13 +146,13 @@ func TestSignatureEncodingDecorator(t *testing.T) {
 		simulate bool
 		errMsg   string
 	}{
-		{"keyring signature", buildTx(ethKey, single(ethSig(1))), false, ""},
-		{"EIP-712 signature", buildTx(ethKey, single(ethSig(27))), false, ""},
-		{"64-byte signature", buildTx(ethKey, single(ethSig(1)[:64])), false, "signature 0: eth_secp256k1 signature must be 65 bytes (R || S || V), got 64"},
-		{"V 0xff", buildTx(ethKey, single(ethSig(0xff))), false, "signature 0: eth_secp256k1 signature V must be 0 or 1"},
+		{"keyring signature (64 bytes)", buildTx(ethKey, single(ethSig())), false, ""},
+		{"EIP-712 signature", buildTx(ethKey, single(eip712Sig(27))), false, ""},
+		{"65 bytes, V 1", buildTx(ethKey, single(eip712Sig(1))), false, "signature 0: a 65-byte eth_secp256k1 signature must be an EIP-712 signature with V 27 or 28, got V 1"},
+		{"63 bytes", buildTx(ethKey, single(ethSig()[:63])), false, "signature 0: eth_secp256k1 signature must be 64 bytes (R || S), or 65 bytes (R || S || V) for an EIP-712 signature, got 63"},
 		{"simulation with an empty signature", buildTx(ethKey, single(nil)), true, ""},
-		{"multisig", buildTx(multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(0)), 2: single(ethSig(1))})), false, ""},
-		{"multisig with a 64-byte member", buildTx(multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig(0)), 2: single(ethSig(1)[:64])})), false, "signature 0: multisig member 2: eth_secp256k1 signature must be 65 bytes"},
+		{"multisig", buildTx(multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 2: single(eip712Sig(28))})), false, ""},
+		{"multisig with a V 0 member", buildTx(multisigKey, multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 2: single(eip712Sig(0))})), false, "signature 0: multisig member 2: a 65-byte eth_secp256k1 signature must be an EIP-712 signature"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

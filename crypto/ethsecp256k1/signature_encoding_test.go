@@ -35,13 +35,16 @@ func withV(sig []byte, v byte) []byte {
 }
 
 // highS returns the other valid ECDSA signature of the same (R, S) pair:
-// (R, N - S) with the opposite recovery ID.
+// (R, N - S), with the opposite recovery ID when sig has a V byte.
 func highS(sig []byte) []byte {
 	s := new(big.Int).SetBytes(sig[32:64])
 	s.Sub(secp256k1N, s)
 	out := append([]byte{}, sig[:32]...)
 	out = append(out, s.FillBytes(make([]byte, 32))...)
-	return append(out, sig[64]^1)
+	if len(sig) == EIP712SignatureLength {
+		out = append(out, sig[64]^1)
+	}
+	return out
 }
 
 // acceptedVs returns every V for which R || S || V verifies over msg.
@@ -93,18 +96,18 @@ func directSignDoc(t *testing.T) []byte {
 }
 
 // eip712Signature signs the EIP-712 representation of signDoc as
-// eth_signTypedData_v4 does: V is 27 or 28.
+// eth_signTypedData_v4 does: 65 bytes, V 27 or 28.
 func eip712Signature(t *testing.T, privKey *PrivKey, signDoc []byte) []byte {
 	t.Helper()
 	eip712Bytes, err := eip712.GetEIP712BytesForMsg(signDoc)
 	require.NoError(t, err)
-	sig, err := privKey.Sign(eip712Bytes)
+	sig, err := privKey.SignRecoverable(eip712Bytes)
 	require.NoError(t, err)
 	sig[crypto.RecoveryIDOffset] += 27
 	return sig
 }
 
-func TestVerifySignatureAcceptsOnlyTheRecoverableEncoding(t *testing.T) {
+func TestVerifySignatureAcceptsOnlyRAndS(t *testing.T) {
 	privKey, err := GenerateKey()
 	require.NoError(t, err)
 	pubKey := privKey.PubKey().(*PubKey)
@@ -115,28 +118,27 @@ func TestVerifySignatureAcceptsOnlyTheRecoverableEncoding(t *testing.T) {
 	sig, err := privKey.Sign(msg)
 	require.NoError(t, err)
 	require.Len(t, sig, SignatureLength)
-	v := sig[crypto.RecoveryIDOffset]
-	require.LessOrEqual(t, v, byte(1))
-
 	require.True(t, pubKey.VerifySignature(msg, sig), "keyring signature")
 
+	recoverable, err := privKey.SignRecoverable(msg)
+	require.NoError(t, err)
+	require.Equal(t, sig, recoverable[:64])
+	v := recoverable[crypto.RecoveryIDOffset]
+
 	for name, encoding := range map[string][]byte{
-		"other recovery ID":        withV(sig, v^1),
-		"V + 27":                   withV(sig, v+27),
-		"other V + 27":             withV(sig, (v^1)+27),
-		"V = 2":                    withV(sig, 2),
-		"V = 0xff":                 withV(sig, 0xff),
-		"64-byte R || S":           sig[:64],
-		"66 bytes":                 append(append([]byte{}, sig...), 0),
-		"R || S || V with V twice": append(append([]byte{}, sig...), v),
-		"high S":                   highS(sig),
-		"empty":                    {},
-		"nil":                      nil,
+		"with its recovery ID (the pre-upgrade keyring form)": recoverable,
+		"with the other recovery ID":                          withV(sig, v^1),
+		"with V + 27":                                         withV(sig, v+27),
+		"with V 0xff":                                         withV(sig, 0xff),
+		"high S":                                              highS(sig),
+		"63 bytes":                                            sig[:63],
+		"empty":                                               {},
+		"nil":                                                 nil,
 	} {
 		require.False(t, pubKey.VerifySignature(msg, encoding), name)
 	}
 
-	require.Equal(t, []int{int(v)}, acceptedVs(pubKey, msg, sig), "exactly one V verifies")
+	require.Empty(t, acceptedVs(pubKey, msg, sig), "no 65-byte form of a sign-bytes signature verifies")
 	require.False(t, pubKey.VerifySignature([]byte("other sign bytes"), sig), "other message")
 	otherSig, err := other.Sign(msg)
 	require.NoError(t, err)
@@ -145,7 +147,7 @@ func TestVerifySignatureAcceptsOnlyTheRecoverableEncoding(t *testing.T) {
 
 func TestVerifySignatureUncompressedKey(t *testing.T) {
 	// crypto.VerifySignature parses an uncompressed key: such a key keeps
-	// verifying its canonical signature, and only that one.
+	// verifying its canonical signatures.
 	privKey, err := GenerateKey()
 	require.NoError(t, err)
 	key, err := privKey.ToECDSA()
@@ -155,27 +157,29 @@ func TestVerifySignatureUncompressedKey(t *testing.T) {
 	sig, err := privKey.Sign(msg)
 	require.NoError(t, err)
 	require.True(t, pubKey.VerifySignature(msg, sig))
-	require.Equal(t, []int{int(sig[64])}, acceptedVs(pubKey, msg, sig))
-	require.False(t, pubKey.VerifySignature(msg, sig[:64]))
+	require.Empty(t, acceptedVs(pubKey, msg, sig))
+
+	signDoc := directSignDoc(t)
+	typed := eip712Signature(t, privKey, signDoc)
+	require.True(t, pubKey.VerifySignature(signDoc, typed))
+	require.Equal(t, []int{int(typed[64])}, acceptedVs(pubKey, signDoc, typed))
 	require.False(t, (&PubKey{Key: []byte{4, 1, 2}}).VerifySignature(msg, sig), "malformed key")
 }
 
 func TestVerifySignatureManyKeys(t *testing.T) {
-	// Both recovery IDs occur: each keyring signature verifies and its
-	// twin with the other V does not.
+	// Both recovery IDs occur: whatever it is, only the 64-byte form verifies.
 	seen := map[byte]bool{}
 	for i := 0; i < 64; i++ {
 		privKey, err := GenerateKey()
 		require.NoError(t, err)
 		pubKey := privKey.PubKey().(*PubKey)
 		msg := []byte{byte(i), 'm', 's', 'g'}
-		sig, err := privKey.Sign(msg)
+		recoverable, err := privKey.SignRecoverable(msg)
 		require.NoError(t, err)
-		v := sig[crypto.RecoveryIDOffset]
-		seen[v] = true
-		require.True(t, pubKey.VerifySignature(msg, sig))
-		require.False(t, pubKey.VerifySignature(msg, withV(sig, v^1)))
-		require.False(t, pubKey.VerifySignature(msg, sig[:64]))
+		seen[recoverable[64]] = true
+		require.True(t, pubKey.VerifySignature(msg, recoverable[:64]))
+		require.False(t, pubKey.VerifySignature(msg, recoverable))
+		require.False(t, pubKey.VerifySignature(msg, withV(recoverable, recoverable[64]^1)))
 	}
 	require.True(t, seen[0] && seen[1], "both recovery IDs exercised")
 }
@@ -187,7 +191,7 @@ func TestVerifySignatureEIP712(t *testing.T) {
 	signDoc := directSignDoc(t)
 
 	// eth_signTypedData_v4 (MetaMask) and the Ledger Ethereum app return V 27
-	// or 28: that form verifies against the sign bytes.
+	// or 28: that form verifies against the sign bytes, with exactly one V.
 	sig := eip712Signature(t, privKey, signDoc)
 	v := sig[crypto.RecoveryIDOffset]
 	require.Contains(t, []byte{27, 28}, v)
@@ -195,26 +199,58 @@ func TestVerifySignatureEIP712(t *testing.T) {
 	require.Equal(t, []int{int(v)}, acceptedVs(pubKey, signDoc, sig), "exactly one V verifies")
 
 	for name, encoding := range map[string][]byte{
-		"V - 27 (keyring form)": withV(sig, v-27),
-		"other V":               withV(sig, v^3), // 27 <-> 28
-		"64-byte R || S":        sig[:64],
-		"high S":                highS(sig),
+		"V - 27":         withV(sig, v-27),
+		"other V":        withV(sig, v^3), // 27 <-> 28
+		"64-byte R || S": sig[:64],
+		"high S":         highS(sig),
+		"66 bytes":       append(append([]byte{}, sig...), 0),
 	} {
 		require.False(t, pubKey.VerifySignature(signDoc, encoding), name)
 	}
 
-	// The EIP-712 bytes themselves are a plain message: their keyring
-	// signature (V 0 or 1) verifies over them, the typed-data form does not.
+	// The EIP-712 bytes themselves are a plain message: their 64-byte
+	// signature verifies over them, the typed-data form does not.
 	eip712Bytes, err := eip712.GetEIP712BytesForMsg(signDoc)
 	require.NoError(t, err)
-	require.True(t, pubKey.VerifySignature(eip712Bytes, withV(sig, v-27)))
+	require.True(t, pubKey.VerifySignature(eip712Bytes, sig[:64]))
 	require.False(t, pubKey.VerifySignature(eip712Bytes, sig))
 
 	// A keyring signature over the sign bytes is not an EIP-712 signature.
-	direct, err := privKey.Sign(signDoc)
+	direct, err := privKey.SignRecoverable(signDoc)
 	require.NoError(t, err)
-	require.True(t, pubKey.VerifySignature(signDoc, direct))
+	require.True(t, pubKey.VerifySignature(signDoc, direct[:64]))
 	require.False(t, pubKey.VerifySignature(signDoc, withV(direct, direct[64]+27)))
+}
+
+func TestRecoverableSignature(t *testing.T) {
+	privKey, err := GenerateKey()
+	require.NoError(t, err)
+	pubKey := privKey.PubKey()
+	digest := crypto.Keccak256([]byte("ethereum transaction hash"))
+	expected, err := privKey.SignRecoverable(digest)
+	require.NoError(t, err)
+
+	sig, err := privKey.Sign(digest)
+	require.NoError(t, err)
+	got, err := RecoverableSignature(pubKey, digest, sig)
+	require.NoError(t, err)
+	require.Equal(t, expected, got)
+	got, err = RecoverableSignature(pubKey, digest, expected)
+	require.NoError(t, err)
+	require.Equal(t, expected, got)
+	require.Equal(t, digest, SigningDigest(digest))
+	require.Equal(t, crypto.Keccak256([]byte("msg")), SigningDigest([]byte("msg")))
+
+	other, err := GenerateKey()
+	require.NoError(t, err)
+	_, err = RecoverableSignature(other.PubKey(), digest, sig)
+	require.Error(t, err)
+	_, err = RecoverableSignature(pubKey, digest, withV(expected, expected[64]^1))
+	require.Error(t, err)
+	_, err = RecoverableSignature(pubKey, digest[:31], sig)
+	require.Error(t, err)
+	_, err = RecoverableSignature(secp256k1.GenPrivKey().PubKey(), digest, sig)
+	require.Error(t, err)
 }
 
 func TestVerifyMultisignatureWithEthSecp256k1Members(t *testing.T) {
@@ -248,34 +284,36 @@ func TestVerifyMultisignatureWithEthSecp256k1Members(t *testing.T) {
 		return sig
 	}
 
-	// Keyring members (tx sign --multisig): V 0 or 1.
+	// Keyring members (tx sign --multisig): 64 bytes.
 	require.NoError(t, multisigKey.VerifyMultisignature(signBytes, build(map[int][]byte{0: keyringSig(0), 2: keyringSig(2)})))
-	// A Ledger member signs the EIP-712 representation: V 27 or 28.
+	// A Ledger member signs the EIP-712 representation: 65 bytes, V 27 or 28.
 	require.NoError(t, multisigKey.VerifyMultisignature(signBytes, build(map[int][]byte{0: keyringSig(0), 1: eip712Signature(t, keys[1], signDoc)})))
 
 	// Re-encoding one member signature is rejected.
-	sig := keyringSig(2)
+	recoverable, err := keys[2].SignRecoverable(signDoc)
+	require.NoError(t, err)
 	for name, encoding := range map[string][]byte{
-		"64-byte member signature": sig[:64],
-		"other recovery ID":        withV(sig, sig[64]^1),
-		"V + 27":                   withV(sig, sig[64]+27),
+		"member signature with V (pre-upgrade keyring form)": recoverable,
+		"member signature with V + 27":                       withV(recoverable, recoverable[64]+27),
+		"high-S member signature":                            highS(recoverable[:64]),
 	} {
 		require.Error(t, multisigKey.VerifyMultisignature(signBytes, build(map[int][]byte{0: keyringSig(0), 2: encoding})), name)
 	}
 }
 
 func TestValidateSignatureEncoding(t *testing.T) {
-	sig := make([]byte, SignatureLength)
+	require.NoError(t, ValidateSignatureEncoding(make([]byte, 64)))
+	sig := make([]byte, EIP712SignatureLength)
 	for v := 0; v < 256; v++ {
 		sig[64] = byte(v)
 		err := ValidateSignatureEncoding(sig)
-		if v == 0 || v == 1 || v == 27 || v == 28 {
+		if v == 27 || v == 28 {
 			require.NoError(t, err, v)
 		} else {
-			require.ErrorContains(t, err, "V must be 0 or 1 (27 or 28 for EIP-712 signatures)", v)
+			require.ErrorContains(t, err, "a 65-byte eth_secp256k1 signature must be an EIP-712 signature with V 27 or 28", v)
 		}
 	}
-	require.ErrorContains(t, ValidateSignatureEncoding(sig[:64]), "must be 65 bytes (R || S || V), got 64")
+	require.ErrorContains(t, ValidateSignatureEncoding(make([]byte, 63)), "must be 64 bytes (R || S), or 65 bytes (R || S || V) for an EIP-712 signature, got 63")
 	require.ErrorContains(t, ValidateSignatureEncoding(nil), "got 0")
 	require.ErrorContains(t, ValidateSignatureEncoding(make([]byte, 66)), "got 66")
 }

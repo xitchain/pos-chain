@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ecdsa"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -113,21 +114,67 @@ func (privKey *PrivKey) UnmarshalAminoJSON(bz []byte) error {
 	return privKey.UnmarshalAmino(bz)
 }
 
-// Sign creates a recoverable ECDSA signature on the secp256k1 curve over the
-// provided hash of the message. The produced signature is 65 bytes
-// where the last byte contains the recovery ID.
-func (privKey PrivKey) Sign(digestBz []byte) ([]byte, error) {
-	// TODO: remove
-	if len(digestBz) != crypto.DigestLength {
-		digestBz = crypto.Keccak256Hash(digestBz).Bytes()
+// Sign creates an ECDSA signature on the secp256k1 curve over SigningDigest(msg)
+// in the encoding of a Cosmos transaction signature: 64 bytes R || S with S in
+// the lower half of the curve order, without the recovery ID (see
+// VerifySignature). This is what the keyring, and so every xitcoind tx, tx
+// sign, tx multisign and gentx command, puts into a transaction. Ethereum
+// signatures need the recovery ID: use SignRecoverable, or
+// RecoverableSignature on the output of a keyring.
+func (privKey PrivKey) Sign(msg []byte) ([]byte, error) {
+	sig, err := privKey.SignRecoverable(msg)
+	if err != nil {
+		return nil, err
 	}
+	return sig[:crypto.RecoveryIDOffset], nil
+}
 
+// SignRecoverable creates a recoverable ECDSA signature over
+// SigningDigest(msg): 65 bytes R || S || V with a low S and V the recovery ID
+// (0 or 1), as go-ethereum's crypto.Sign produces it.
+func (privKey PrivKey) SignRecoverable(msg []byte) ([]byte, error) {
 	key, err := privKey.ToECDSA()
 	if err != nil {
 		return nil, err
 	}
+	return crypto.Sign(SigningDigest(msg), key)
+}
 
-	return crypto.Sign(digestBz, key)
+// SigningDigest returns the digest that Sign and SignRecoverable sign: msg
+// itself when it is a 32-byte digest, its Keccak-256 hash otherwise.
+func SigningDigest(msg []byte) []byte {
+	if len(msg) == crypto.DigestLength {
+		return msg
+	}
+	return crypto.Keccak256(msg)
+}
+
+// RecoverableSignature returns the 65-byte Ethereum form R || S || V (V 0 or
+// 1) of a signature by pubKey over the 32-byte digest: it appends the recovery
+// ID to a 64-byte R || S, as Sign and the keyring return it, and checks a
+// 65-byte signature.
+func RecoverableSignature(pubKey cryptotypes.PubKey, digest, sig []byte) ([]byte, error) {
+	key, ok := pubKey.(*PubKey)
+	if !ok {
+		return nil, fmt.Errorf("expected an %s public key, got %T", KeyType, pubKey)
+	}
+	if len(digest) != crypto.DigestLength {
+		return nil, fmt.Errorf("digest must be %d bytes, got %d", crypto.DigestLength, len(digest))
+	}
+	switch len(sig) {
+	case SignatureLength:
+		for recoveryID := byte(0); recoveryID <= 1; recoveryID++ {
+			candidate := append(append(make([]byte, 0, EIP712SignatureLength), sig...), recoveryID)
+			if key.verifyRecoverable(digest, candidate, 0) {
+				return candidate, nil
+			}
+		}
+	case EIP712SignatureLength:
+		if key.verifyRecoverable(digest, sig, 0) {
+			return sig, nil
+		}
+	}
+	return nil, errors.New("signature does not verify for this key and digest")
 }
 
 // ToECDSA returns the ECDSA private key as a reference to ecdsa.PrivateKey type.
@@ -204,54 +251,56 @@ func (pubKey *PubKey) UnmarshalAminoJSON(bz []byte) error {
 	return pubKey.UnmarshalAmino(bz)
 }
 
-// Signature encodings accepted by VerifySignature. Every signature is the
-// recoverable form R || S || V, where V carries the recovery ID of the signing
-// key, so that the same signed content has exactly one accepted encoding:
+// Signature encodings accepted by VerifySignature. Each signed message has
+// exactly one accepted encoding, so a signed transaction has a single valid
+// encoding and a single hash:
 //
-//   - a signature over the sign bytes (SIGN_MODE_DIRECT or
-//     SIGN_MODE_LEGACY_AMINO_JSON, as PrivKey.Sign and the keyring produce it)
-//     has V in {0, 1};
-//   - a signature over the EIP-712 representation of the sign bytes (as
-//     eth_signTypedData_v4 and the Ledger Ethereum app produce it) has V in
-//     {27, 28}.
+//   - a signature over the sign bytes (SIGN_MODE_DIRECT,
+//     SIGN_MODE_LEGACY_AMINO_JSON) is 64 bytes R || S, as Sign, the keyring,
+//     Keplr, Leap, Cosmostation, CosmJS-style signers and Hermes produce it;
+//   - a signature over the EIP-712 representation of the sign bytes is 65
+//     bytes R || S || V with V the recovery ID plus 27, as eth_signTypedData_v4
+//     and the Ledger Ethereum app produce it.
 //
-// S must be in the lower half of the curve order. A 64-byte R || S
-// signature, a V of the other path, a V that does not recover this key and
-// any other length are rejected: each of them would be a second transaction
-// encoding, with a different hash, of a transaction that the signer signed
-// once.
+// S must be in the lower half of the curve order. Anything else, such as a
+// sign-bytes signature with a V byte appended or an EIP-712 signature without
+// it, or with another V, would be a second encoding, with another
+// transaction hash, of a transaction that the signer signed once.
 const (
-	// SignatureLength is the length of an accepted signature: R || S || V.
-	SignatureLength = crypto.SignatureLength
-	// SignBytesRecoveryOffset is added to the recovery ID in the V byte of a
-	// signature over the sign bytes.
-	SignBytesRecoveryOffset byte = 0
-	// EIP712RecoveryOffset is added to the recovery ID in the V byte of a
-	// signature over the EIP-712 representation of the sign bytes.
+	// SignatureLength is the length of a signature over the sign bytes: R || S.
+	SignatureLength = 64
+	// EIP712SignatureLength is the length of an EIP-712 signature: R || S || V.
+	EIP712SignatureLength = crypto.SignatureLength
+	// EIP712RecoveryOffset is added to the recovery ID in the V byte of an
+	// EIP-712 signature.
 	EIP712RecoveryOffset byte = 27
 )
 
-// ValidateSignatureEncoding reports whether sig has the length and a V byte of
-// an encoding VerifySignature can accept. It does not verify the signature:
-// VerifySignature also requires V to match the path and the recovery ID.
+// ValidateSignatureEncoding reports whether sig has the length (and, for an
+// EIP-712 signature, the V byte) of an encoding VerifySignature can accept. It
+// does not verify the signature.
 func ValidateSignatureEncoding(sig []byte) error {
-	if len(sig) != SignatureLength {
+	switch len(sig) {
+	case SignatureLength:
+		return nil
+	case EIP712SignatureLength:
+		if v := sig[crypto.RecoveryIDOffset]; !isEIP712V(v) {
+			return fmt.Errorf(
+				"a 65-byte eth_secp256k1 signature must be an EIP-712 signature with V 27 or 28, got V %d: "+
+					"a signature over the sign bytes is 64 bytes (R || S), without V", v,
+			)
+		}
+		return nil
+	default:
 		return fmt.Errorf(
-			"eth_secp256k1 signature must be %d bytes (R || S || V), got %d",
-			SignatureLength, len(sig),
+			"eth_secp256k1 signature must be 64 bytes (R || S), or 65 bytes (R || S || V) for an EIP-712 signature, got %d",
+			len(sig),
 		)
 	}
-	v := sig[crypto.RecoveryIDOffset]
-	if !isRecoveryV(v, SignBytesRecoveryOffset) && !isRecoveryV(v, EIP712RecoveryOffset) {
-		return fmt.Errorf(
-			"eth_secp256k1 signature V must be 0 or 1 (27 or 28 for EIP-712 signatures), got %d", v,
-		)
-	}
-	return nil
 }
 
-func isRecoveryV(v, offset byte) bool {
-	return v == offset || v == offset+1
+func isEIP712V(v byte) bool {
+	return v == EIP712RecoveryOffset || v == EIP712RecoveryOffset+1
 }
 
 // VerifySignature verifies that the ECDSA public key created a given signature over
@@ -259,9 +308,9 @@ func isRecoveryV(v, offset byte) bool {
 // prior to verification and approve verification if the signature can be verified
 // from either the original message or its EIP-712 representation.
 //
-// CONTRACT: The signature must be 65 bytes [R || S || V], with V in {0, 1}
-// over the message and in {27, 28} over its EIP-712 representation, and V
-// must be the recovery ID of this key (see SignatureLength).
+// CONTRACT: A signature over the message is 64 bytes [R || S]. A signature
+// over its EIP-712 representation is 65 bytes [R || S || V], with V the
+// recovery ID of this key plus 27. S must be low (see SignatureLength).
 func (pubKey PubKey) VerifySignature(msg, sig []byte) bool {
 	return pubKey.verifySignatureECDSA(msg, sig) || pubKey.verifySignatureAsEIP712(msg, sig)
 }
@@ -271,7 +320,7 @@ func (pubKey PubKey) VerifySignature(msg, sig []byte) bool {
 // signing a Cosmos payload using EIP-712.
 func (pubKey PubKey) verifySignatureAsEIP712(msg, sig []byte) bool {
 	// Rejected before the (costlier) EIP-712 conversion of the message.
-	if len(sig) != SignatureLength || !isRecoveryV(sig[crypto.RecoveryIDOffset], EIP712RecoveryOffset) {
+	if len(sig) != EIP712SignatureLength || !isEIP712V(sig[crypto.RecoveryIDOffset]) {
 		return false
 	}
 
@@ -280,7 +329,7 @@ func (pubKey PubKey) verifySignatureAsEIP712(msg, sig []byte) bool {
 		return false
 	}
 
-	if pubKey.verifyRecoverable(eip712Bytes, sig, EIP712RecoveryOffset) {
+	if pubKey.verifyRecoverable(crypto.Keccak256(eip712Bytes), sig, EIP712RecoveryOffset) {
 		return true
 	}
 
@@ -290,33 +339,37 @@ func (pubKey PubKey) verifySignatureAsEIP712(msg, sig []byte) bool {
 		return false
 	}
 
-	return pubKey.verifyRecoverable(legacyEIP712Bytes, sig, EIP712RecoveryOffset)
+	return pubKey.verifyRecoverable(crypto.Keccak256(legacyEIP712Bytes), sig, EIP712RecoveryOffset)
 }
 
-// Perform standard ECDSA signature verification for the given raw bytes and signature.
+// Perform standard ECDSA signature verification for the given raw bytes and
+// a 64-byte [R || S] signature with a low S.
 func (pubKey PubKey) verifySignatureECDSA(msg, sig []byte) bool {
-	return pubKey.verifyRecoverable(msg, sig, SignBytesRecoveryOffset)
-}
-
-// verifyRecoverable accepts only sig = R || S || V over Keccak256(msg) where
-// (R, S) is a low-S signature by this key and V - offset is its recovery ID.
-func (pubKey PubKey) verifyRecoverable(msg, sig []byte, offset byte) bool {
 	if len(sig) != SignatureLength {
 		return false
 	}
+	// crypto.VerifySignature rejects a high S.
+	return crypto.VerifySignature(pubKey.Key, crypto.Keccak256(msg), sig)
+}
+
+// verifyRecoverable accepts only sig = R || S || V over the 32-byte hash where
+// (R, S) is a low-S signature by this key and V - offset is its recovery ID.
+func (pubKey PubKey) verifyRecoverable(hash, sig []byte, offset byte) bool {
+	if len(sig) != EIP712SignatureLength {
+		return false
+	}
 	v := sig[crypto.RecoveryIDOffset]
-	if !isRecoveryV(v, offset) {
+	if v != offset && v != offset+1 {
 		return false
 	}
 
-	hash := crypto.Keccak256(msg)
-	// (R, S) must be a valid low-S signature by this key, as before.
+	// (R, S) must be a valid low-S signature by this key.
 	if !crypto.VerifySignature(pubKey.Key, hash, sig[:crypto.RecoveryIDOffset]) {
 		return false
 	}
 
 	// V must be the recovery ID: only one of the two values recovers this key.
-	recoverable := make([]byte, SignatureLength)
+	recoverable := make([]byte, EIP712SignatureLength)
 	copy(recoverable, sig)
 	recoverable[crypto.RecoveryIDOffset] = v - offset
 	recovered, err := crypto.Ecrecover(hash, recoverable)

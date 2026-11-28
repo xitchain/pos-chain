@@ -3,6 +3,9 @@ package integration
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"math/big"
+	"strconv"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/crypto"
@@ -11,6 +14,8 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 
 	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
+	"github.com/xitcoin-xtc/pos-chain/crypto/hd"
+	evmkeyring "github.com/xitcoin-xtc/pos-chain/crypto/keyring"
 	"github.com/xitcoin-xtc/pos-chain/ethereum/eip712"
 	"github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/grpc"
 	"github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
@@ -19,6 +24,8 @@ import (
 	sdkmath "cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/client"
+	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
+	sdkkeyring "github.com/cosmos/cosmos-sdk/crypto/keyring"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
@@ -88,25 +95,44 @@ func (c signatureTestChain) encode(t *testing.T, builder client.TxBuilder) []byt
 	return bz
 }
 
-// keyringSignature signs as `xitcoind tx sign` does: V is 0 or 1.
+// keyringSignature signs as the keyring (`xitcoind tx sign`) does: 64 bytes
+// R || S.
 func keyringSignature(t *testing.T, privKey cryptotypes.PrivKey, signBytes []byte) []byte {
 	t.Helper()
 	sig, err := privKey.Sign(signBytes)
+	require.NoError(t, err)
+	require.Len(t, sig, ethsecp256k1.SignatureLength)
+	return sig
+}
+
+// recoverableSignature is the 65-byte R || S || V form (V 0 or 1) that the
+// keyring produced before xitcoin-security-hardening-v2.
+func recoverableSignature(t *testing.T, privKey cryptotypes.PrivKey, signBytes []byte) []byte {
+	t.Helper()
+	ethPrivKey, ok := privKey.(*ethsecp256k1.PrivKey)
+	require.True(t, ok)
+	sig, err := ethPrivKey.SignRecoverable(signBytes)
 	require.NoError(t, err)
 	return sig
 }
 
 // typedDataSignature signs the EIP-712 representation of the sign bytes as
-// eth_signTypedData_v4 (MetaMask) and the Ledger Ethereum app do: V is 27 or
-// 28.
+// eth_signTypedData_v4 (MetaMask) and the Ledger Ethereum app do: 65 bytes,
+// V 27 or 28.
 func typedDataSignature(t *testing.T, privKey cryptotypes.PrivKey, signBytes []byte) []byte {
 	t.Helper()
 	eip712Bytes, err := eip712.GetEIP712BytesForMsg(signBytes)
 	require.NoError(t, err)
-	sig, err := privKey.Sign(eip712Bytes)
-	require.NoError(t, err)
+	sig := recoverableSignature(t, privKey, eip712Bytes)
 	sig[crypto.RecoveryIDOffset] += 27
 	return sig
+}
+
+// highS returns (R, N - S): the other valid ECDSA signature of the pair.
+func highS(sig []byte) []byte {
+	s := new(big.Int).SetBytes(sig[32:64])
+	s.Sub(crypto.S256().Params().N, s)
+	return append(append([]byte{}, sig[:32]...), s.FillBytes(make([]byte, 32))...)
 }
 
 func setSingleSignature(t *testing.T, builder client.TxBuilder, signerData authsigning.SignerData, mode signing.SignMode, sig []byte) {
@@ -152,32 +178,37 @@ func requireUnauthorized(t *testing.T, res *abci.ResponseCheckTx, contains strin
 
 // TestReencodedSignatureCannotReplaceTheSignedTransaction reproduces the
 // signature malleability of eth_secp256k1 Cosmos transactions and checks the
-// fix: before it, every re-encoding below passed CheckTx on a node that had
-// not seen the original, and the first one included in a block executed in
-// place of the original (with another transaction hash, paid by the signer)
-// while the original failed with an account sequence mismatch.
+// fix: before it, every copy below that keeps R and S and appends a V byte
+// (any V) passed CheckTx on a node that had not seen the original, and the
+// first one included in a block executed in place of the original (with
+// another transaction hash, paid by the signer) while the original failed
+// with an account sequence mismatch.
 func TestReencodedSignatureCannotReplaceTheSignedTransaction(t *testing.T) {
 	keyring := testkeyring.New(2)
 	chain := newSignatureTestChain(t, keyring)
 	sender := keyring.GetKey(1)
 
 	builder, signerData := chain.unsignedSend(t, sender.AccAddr, sender.Priv.PubKey(), signing.SignMode_SIGN_MODE_DIRECT)
-	sig := keyringSignature(t, sender.Priv, chain.signBytes(t, builder, signerData, signing.SignMode_SIGN_MODE_DIRECT))
+	signBytes := chain.signBytes(t, builder, signerData, signing.SignMode_SIGN_MODE_DIRECT)
+	sig := keyringSignature(t, sender.Priv, signBytes)
 	setSingleSignature(t, builder, signerData, signing.SignMode_SIGN_MODE_DIRECT, sig)
 	signed := chain.encode(t, builder)
-	v := sig[crypto.RecoveryIDOffset]
+	recoverable := recoverableSignature(t, sender.Priv, signBytes)
+	require.Equal(t, sig, recoverable[:64])
+	v := recoverable[crypto.RecoveryIDOffset]
 
 	reencoded := []struct {
 		name string
 		sig  []byte
 		log  string
 	}{
-		{"64-byte R || S", sig[:64], "eth_secp256k1 signature must be 65 bytes (R || S || V), got 64"},
-		{"V 0xff", withV(sig, 0xff), "eth_secp256k1 signature V must be 0 or 1 (27 or 28 for EIP-712 signatures), got 255"},
-		{"V 2", withV(sig, 2), "got 2"},
-		{"other recovery ID", withV(sig, v^1), "signature verification failed"},
-		{"V + 27", withV(sig, v+27), "signature verification failed"},
-		{"66 bytes", append(append([]byte{}, sig...), v), "got 66"},
+		{"R || S || V (the pre-upgrade keyring form)", recoverable, "a 65-byte eth_secp256k1 signature must be an EIP-712 signature with V 27 or 28, got V " + strconv.Itoa(int(v))},
+		{"other recovery ID appended", withV(sig, v^1), "must be an EIP-712 signature with V 27 or 28"},
+		{"V + 27 appended", withV(sig, v+27), "signature verification failed"},
+		{"V 0xff appended", withV(sig, 0xff), "got V 255"},
+		{"high S", highS(sig), "signature verification failed"},
+		{"63 bytes", sig[:63], "eth_secp256k1 signature must be 64 bytes (R || S), or 65 bytes (R || S || V) for an EIP-712 signature, got 63"},
+		{"66 bytes", append(append([]byte{}, recoverable...), v), "got 66"},
 	}
 
 	// Every node rejects every re-encoding; each check runs on a fresh node
@@ -220,16 +251,33 @@ func TestReencodedSignatureCannotReplaceTheSignedTransaction(t *testing.T) {
 	require.Equal(t, signerData.Sequence+1, account.GetSequence())
 }
 
-// TestKeyringSignaturesStillLand covers both sign modes of the node's
-// keyring (and of the bridge relayer's submitter): 65 bytes, V 0 or 1.
+// TestKeyringSignaturesStillLand signs through the Cosmos SDK keyring and
+// client.tx.Sign, the path of every xitcoind tx command, tx sign and gentx, in
+// both sign modes: the keyring now produces 64 bytes R || S, and the
+// transaction lands.
 func TestKeyringSignaturesStillLand(t *testing.T) {
 	keyring := testkeyring.New(2)
 	chain := newSignatureTestChain(t, keyring)
 	sender := keyring.GetKey(1)
+	encodingConfig := chain.nw.GetEncodingConfig()
+
+	kr, err := sdkkeyring.New("xitcoind", sdkkeyring.BackendMemory, t.TempDir(), nil, encodingConfig.Codec, evmkeyring.Option())
+	require.NoError(t, err)
+	require.NoError(t, kr.ImportPrivKeyHex("sender", hex.EncodeToString(sender.Priv.Bytes()), string(hd.EthSecp256k1Type)))
+
 	for _, mode := range []signing.SignMode{signing.SignMode_SIGN_MODE_DIRECT, signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON} {
 		builder, signerData := chain.unsignedSend(t, sender.AccAddr, sender.Priv.PubKey(), mode)
-		sig := keyringSignature(t, sender.Priv, chain.signBytes(t, builder, signerData, mode))
-		setSingleSignature(t, builder, signerData, mode, sig)
+		txf := clienttx.Factory{}.
+			WithKeybase(kr).WithTxConfig(encodingConfig.TxConfig).WithChainID(signerData.ChainID).
+			WithAccountNumber(signerData.AccountNumber).WithSequence(signerData.Sequence).WithSignMode(mode)
+		require.NoError(t, clienttx.Sign(context.Background(), txf, "sender", builder, true))
+
+		sigs, err := builder.GetTx().GetSignaturesV2()
+		require.NoError(t, err)
+		require.Len(t, sigs, 1)
+		single, ok := sigs[0].Data.(*signing.SingleSignatureData)
+		require.True(t, ok)
+		require.Len(t, single.Signature, ethsecp256k1.SignatureLength, mode.String())
 		requireLands(t, chain, chain.encode(t, builder))
 	}
 }
@@ -264,8 +312,8 @@ func TestEIP712SignaturesStillLand(t *testing.T) {
 
 // TestEthSecp256k1MultisigStillLands covers a 2-of-3 LegacyAminoPubKey with
 // eth_secp256k1 members, like the testnet administrative multisig: members
-// signing with the keyring (`tx sign --multisig`) or with a Ledger (EIP-712)
-// still verify; a re-encoded member signature does not.
+// signing with the keyring (`tx sign --multisig`, 64 bytes) or with a Ledger
+// (EIP-712, 65 bytes) verify; a re-encoded member signature does not.
 func TestEthSecp256k1MultisigStillLands(t *testing.T) {
 	keyring := testkeyring.New(4)
 	members := []cryptotypes.PrivKey{keyring.GetPrivKey(1), keyring.GetPrivKey(2), keyring.GetPrivKey(3)}
@@ -304,27 +352,31 @@ func TestEthSecp256k1MultisigStillLands(t *testing.T) {
 	signed = build(map[int]func(cryptotypes.PrivKey, []byte) []byte{0: keyringMember, 1: ledgerMember})
 	requireLands(t, chain, signed)
 
-	// A member signature without V, or with the other V, is rejected.
-	for name, reencode := range map[string]func([]byte) []byte{
-		"64-byte member signature": func(sig []byte) []byte { return sig[:64] },
-		"other recovery ID":        func(sig []byte) []byte { return withV(sig, sig[64]^1) },
+	// A member signature with V appended (the pre-upgrade keyring form) or
+	// with a high S is rejected.
+	for name, reencode := range map[string]func(cryptotypes.PrivKey, []byte) []byte{
+		"member signature with V": func(priv cryptotypes.PrivKey, bz []byte) []byte { return recoverableSignature(t, priv, bz) },
+		"high-S member signature": func(priv cryptotypes.PrivKey, bz []byte) []byte { return highS(keyringSignature(t, priv, bz)) },
 	} {
-		tampered := func(priv cryptotypes.PrivKey, bz []byte) []byte { return reencode(keyringSignature(t, priv, bz)) }
-		bad := build(map[int]func(cryptotypes.PrivKey, []byte) []byte{0: keyringMember, 2: tampered})
+		bad := build(map[int]func(cryptotypes.PrivKey, []byte) []byte{0: keyringMember, 2: reencode})
 		res, err := chain.nw.CheckTx(bad)
 		require.NoError(t, err)
 		require.Equal(t, sdkerrors.ErrUnauthorized.ABCICode(), res.Code, "%s: %s", name, res.Log)
 	}
 }
 
-// TestSignatureLengthOfTheKeyring pins the encoding the node's keyring
-// produces, which every client must match.
+// TestSignatureLengthOfTheKeyring pins the encodings the node produces,
+// which every client must match: 64 bytes for a Cosmos transaction, and the
+// 65-byte recoverable form for Ethereum signatures.
 func TestSignatureLengthOfTheKeyring(t *testing.T) {
 	key, err := ethsecp256k1.GenerateKey()
 	require.NoError(t, err)
 	sig, err := key.Sign([]byte("sign bytes"))
 	require.NoError(t, err)
 	require.Len(t, sig, ethsecp256k1.SignatureLength)
-	require.LessOrEqual(t, sig[crypto.RecoveryIDOffset], byte(1))
 	require.NoError(t, ethsecp256k1.ValidateSignatureEncoding(sig))
+	recoverable, err := key.SignRecoverable([]byte("sign bytes"))
+	require.NoError(t, err)
+	require.Len(t, recoverable, ethsecp256k1.EIP712SignatureLength)
+	require.Equal(t, sig, recoverable[:64])
 }
