@@ -221,14 +221,29 @@ it did, it only no longer creates an account.
 - A precompile call that fails returns the remaining gas, not all of it: a
   caller that passes a fixed gas stipend to a precompile and retries on
   failure spends that stipend's consumed part on every attempt. This holds
-  when the EVM call that the precompile makes itself fails, such as the
-  token `transfer` of an ICS-20 transfer of a native ERC-20 token: the
-  failed transfer is charged the gas it used, before refunds (measured: a
-  failed ICS-20 transfer sent with a 2,000,000 gas limit uses 175,741 gas;
-  before, it used all 2,000,000). As in the EVM, a call that runs out of gas
-  or halts on an invalid instruction consumes all the gas it was given; so
-  does an ICS-20 transfer whose token's `balanceOf` query reverts, which no
-  standard ERC-20 token's does.
+  when an EVM call that the precompile makes itself fails, such as the token
+  `balanceOf` query or `transfer` of an ICS-20 transfer of a native ERC-20
+  token: the failed internal call is charged the gas it used, before
+  refunds. Measured with a 2,000,000 gas limit: a failed ICS-20 transfer
+  uses 175,741 gas when the token's `transfer` reverts and 114,226 when a
+  non-standard token's `balanceOf` reverts; before, both used all
+  2,000,000. As in the EVM, a call that runs out of gas or halts on an
+  invalid instruction consumes all the gas it was given.
+- A successful EVM call that a precompile makes itself (the token
+  `balanceOf` queries and `transfer` of an ICS-20 transfer of a native
+  ERC-20 token) is charged the gas it used before refunds; the refunds it
+  earns are refunded with the transaction's, once, within the EIP-3529 cap
+  of a fifth of the gas used. Before, it was charged its gas after refunds,
+  computed from the transaction's refund counter with the full refund of
+  internal calls: refunds that the transaction earned before the precompile
+  call paid for the internal call and were then refunded again at the end
+  of the transaction. Measured: an ICS-20 transfer of a native ERC-20 token
+  costs 306,636 gas per conversion whether or not the transaction earned
+  refunds before; before, 39,800 gas of earlier refunds took 25,023 gas off
+  each conversion. Without earlier refunds the cost is unchanged; an
+  internal call that earns refunds itself (a token transfer that empties a
+  balance, for example) costs up to those refunds more within the
+  precompile call, refunded at the end of the transaction within the cap.
 - An address that a transaction only touches (a STATICCALL, a zero-value
   call to a precompile, a zero-balance SELFDESTRUCT beneficiary) no longer
   gets a Cosmos account: `x/auth` queries for it return "not found", as
