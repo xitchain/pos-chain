@@ -141,60 +141,66 @@ every static precompile. Details: `docs/precompile-attack-simulations.md`.
 
 ## Transaction signature encoding
 
-Before this release the `eth_secp256k1` key verified a Cosmos transaction
-signature after dropping its 65th byte (`V`) unchecked, and it also accepted
-a 64-byte `R || S` signature. The ante handler had no length check. Anyone who
-saw a broadcast transaction could re-wrap the same signed content with another
-`V` (257 encodings per signature) and broadcast it: a different `TxRaw` and
-transaction hash, valid at the same sequence, paid by the signer. On a local
-chain every such copy passed `CheckTx` on a node that had not seen the
-original, and the copy a proposer included first executed while the original
-failed with code 32 (account sequence mismatch). A client that tracks its
-transactions by hash (the faucet, the bridge relayer, exchanges, explorers)
-saw a transaction fail whose transfer had in fact happened. The same held for
-each member signature of a multisig and for EIP-712 signatures.
+Before this release the `eth_secp256k1` key accepted a Cosmos transaction
+signature both as 64 bytes `R || S` and as 65 bytes with any 65th byte (`V`),
+which it dropped unchecked. The ante handler had no length check. Anyone who
+saw a broadcast transaction could re-wrap the same signed content with a `V`
+added, changed or removed (257 encodings per signature) and broadcast it: a
+different `TxRaw` and transaction hash, valid at the same sequence, paid by
+the signer. On a local chain every such copy passed `CheckTx` on a node that
+had not seen the original, and the copy a proposer included first executed
+while the original failed with code 32 (account sequence mismatch). A client
+that tracks its transactions by hash (the faucet, the bridge relayer,
+exchanges, explorers) saw a transaction fail whose transfer had in fact
+happened. The same held for each member signature of a multisig and for
+EIP-712 signatures.
 
 From this upgrade an `eth_secp256k1` signature, alone or as a multisig member,
-must be exactly the recoverable form `R || S || V`, with `S` in the lower half
-of the curve order and `V` the recovery ID of the key:
+has exactly one accepted encoding, with `S` in the lower half of the curve
+order:
 
-| Signing path | Signed message | Accepted `V` | Produced by |
+| Signing path | Signed message | Accepted encoding | Produced by |
 | --- | --- | --- | --- |
-| `SIGN_MODE_DIRECT`, `SIGN_MODE_LEGACY_AMINO_JSON` | Keccak-256 of the sign bytes | `0` or `1` | `xitcoind` keyring (every `tx` command, `tx sign`, `tx multisign`), Cosmos SDK keyring clients, the bridge relayer |
-| EIP-712 (current or legacy typed data) | the EIP-712 representation of the sign bytes | `27` or `28` | `eth_signTypedData_v4` (MetaMask), the Ledger Ethereum app (`xitcoind --ledger`) |
+| `SIGN_MODE_DIRECT`, `SIGN_MODE_LEGACY_AMINO_JSON` | Keccak-256 of the sign bytes | 64 bytes `R \|\| S`, no `V` | Keplr, Leap, Cosmostation, CosmJS signers, Hermes; `xitcoind` from this release |
+| EIP-712 (current or legacy typed data) | the EIP-712 representation of the sign bytes | 65 bytes `R \|\| S \|\| V`, `V` 27 or 28 and matching the key | `eth_signTypedData_v4` (MetaMask), the Ledger Ethereum app (`xitcoind --ledger`) |
 
-Each path accepts the form its signers already produce, and only one `V`
-recovers the key, so a signed transaction has exactly one valid encoding: a
-copy without `V`, with the other `V`, with `V + 27` on a sign-bytes signature
-or `V - 27` on an EIP-712 signature is rejected. A 64-byte signature or a `V`
-outside 0, 1, 27 and 28 is rejected by the ante handler with code 4
-(`ErrUnauthorized`) and a log naming the problem (`signature 0:
-eth_secp256k1 signature must be 65 bytes (R || S || V), got 64`); any other
-mismatch fails signature verification, also code 4. `secp256k1` keys keep
-the Cosmos SDK rule. Ethereum transactions (`MsgEthereumTx`) and precompile
-calls do not use this verification.
+The 64-byte form is the one that the Cosmos wallets and Hermes send and that
+the Cosmos SDK uses for `secp256k1` keys. A copy with a `V` appended to a
+sign-bytes signature, an EIP-712 signature without its `V` or with the other
+one, and a high `S` are rejected. A wrong length or a 65-byte signature whose
+`V` is not 27 or 28 is rejected by the ante handler with code 4
+(`ErrUnauthorized`) and a log naming the problem (`signature 0: a 65-byte
+eth_secp256k1 signature must be an EIP-712 signature with V 27 or 28, got V 1:
+a signature over the sign bytes is 64 bytes (R || S), without V`); any other
+mismatch fails signature verification, also code 4. Ethereum transactions
+(`MsgEthereumTx`) and precompile calls do not use this verification.
+
+The `xitcoind` keyring signed Cosmos transactions with 65 bytes (`V` 0 or 1)
+until this release. Its signer (`ethsecp256k1.PrivKey.Sign`) now returns the
+64-byte form, so every `tx` command, `tx sign`, `tx multisign` and
+`genesis gentx` of the new binary produces it; the JSON-RPC signing methods
+(`eth_sign`, `eth_signTypedData`, `eth_sendTransaction`) add the recovery ID
+themselves and are unchanged. A signature of the new binary is valid on the
+current network too, which accepts both lengths.
 
 Wallet and client impact:
 
-- `xitcoind` (keyring and Ledger), the faucet, the bridge relayer's Xitcoin
-  submitter (which already requires this form), the administrative multisig
-  members signing with `xitcoind` and MetaMask EIP-712 clients need no
-  change. Offline or partially signed multisig transactions made with
-  `xitcoind` before the upgrade stay valid.
-- Keplr returns a 64-byte signature from `signDirect` and `signAmino`. A
-  client that broadcasts such a signature (for example a block explorer's
-  send or delegate dialog) must append the recovery ID before the upgrade
-  height, or its transactions are rejected after it.
-  [transaction-signatures.md](../transaction-signatures.md) gives the code.
-- Hermes signs `eth_secp256k1` keys with 64 bytes; an IBC relayer must use
-  another client or a `secp256k1` key.
+- Keplr, Leap, Cosmostation, CosmJS-based signers, Hermes, MetaMask EIP-712
+  and Ledger (`xitcoind --ledger`) need no change.
+- Operators, the faucet and the administrative multisig members must sign
+  with the new `xitcoind` binary. Transactions signed with an older binary,
+  including offline or partially signed multisig transactions, must be signed
+  again if they are broadcast after the upgrade height.
+- The bridge relayer's Xitcoin submitter signs with `V` 0 or 1 and requires
+  65 bytes: it must switch to the 64-byte form before the upgrade height (see
+  the operator checklist).
 - `SIGN_MODE_LEGACY_AMINO_JSON` transactions still have the Cosmos SDK
   encoding malleability of that sign mode (the body and auth info bytes are
   not signed, see SDK ADR-076). Track them by signer and sequence, not by
   hash alone.
 
-There is no state change and no migration. A transaction signed before the
-upgrade in a rejected encoding is rejected when it is broadcast after it.
+[transaction-signatures.md](../transaction-signatures.md) is the client
+reference. There is no state change and no migration.
 
 ## Bridge error codes
 
@@ -325,10 +331,12 @@ Found by the validator admission attack simulations
    (`xitcoind query staking validator`) and its operator self-delegation and
    confirm that it is above 5,000,000 XTC. A validator whose self-delegation
    is below the minimum at the upgrade height is not migrated.
-3. Before the upgrade height, make sure every client that broadcasts
-   Cosmos transactions with 64-byte `eth_secp256k1` signatures (the Keplr
-   path of the block explorer, any dApp built on CosmJS) appends the recovery
-   ID (see [Transaction signature encoding](#transaction-signature-encoding)).
+3. Before the upgrade height: deploy the bridge relayer release that signs
+   Xitcoin transactions with 64-byte signatures, and have operators, the
+   faucet and the administrative multisig members sign with the new
+   `xitcoind` binary (its signatures are valid before and after the upgrade).
+   Discard any transaction signed with an older binary and not yet broadcast
+   (see [Transaction signature encoding](#transaction-signature-encoding)).
 4. Upgrade every validator binary at the agreed height.
 5. After the upgrade, check the upgrade block events and confirm that every
    validator reports `min_self_delegation = 5000000000000000000000000` and a
