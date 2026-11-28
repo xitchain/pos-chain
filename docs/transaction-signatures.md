@@ -30,6 +30,9 @@ Rejected, with code `4` (`sdk` `ErrUnauthorized`):
 - a high `S`, an EIP-712 signature without `V` or with the other `V`, or a sign-bytes signature with `V + 27` appended: `signature verification failed; …`.
 
 A multisig member error names the member: `signature 0: multisig member 2: …`.
+A multisig must carry exactly one signature per member marked in its bit
+array, with no bit set past the last member and a canonically encoded
+`MultiSignature`.
 Keys of type `/cosmos.crypto.secp256k1.PubKey` keep the Cosmos SDK rule, which
 is the same 64-byte form.
 
@@ -69,15 +72,19 @@ it fail although its transfer had happened.
 
 ## Tracking transactions
 
-- For `SIGN_MODE_DIRECT` transactions of single eth_secp256k1 signers the
-  transaction hash is now a stable identifier.
-- `SIGN_MODE_LEGACY_AMINO_JSON` (used by Ledger and by multisig) signs a
-  JSON rendering of the transaction, not its protobuf bytes. The protobuf
-  encoding of the body and auth info of such a transaction can still be
-  rewritten without invalidating it ([Cosmos SDK ADR-076](https://github.com/cosmos/cosmos-sdk/blob/main/docs/architecture/adr-076-tx-malleability.md)).
-  Track those transactions by signer and sequence (or by signature), not by
-  hash alone, and treat an account sequence mismatch after a broadcast as
-  "possibly included" until the sequence has been checked.
+- For `SIGN_MODE_DIRECT` transactions of eth_secp256k1 keys, single or
+  multisig, the transaction hash is now a stable identifier.
+- `SIGN_MODE_LEGACY_AMINO_JSON` (used by Ledger and by `tx multisign`) signs
+  a JSON rendering of the transaction, not its protobuf bytes
+  ([Cosmos SDK ADR-076](https://github.com/cosmos/cosmos-sdk/blob/main/docs/architecture/adr-076-tx-malleability.md)).
+  The signatures themselves have one encoding, but a third party can still
+  rewrite the body and auth info bytes without invalidating them: their
+  protobuf encoding, the presence of a public key that the account already
+  stores, and the removal of surplus multisig signatures when more members
+  signed than the threshold. Track those transactions by signer and sequence
+  (or by signature), not by hash alone, and treat an account sequence
+  mismatch after a broadcast as "possibly included" until the sequence has
+  been checked.
 
 ## Bridge transaction errors
 

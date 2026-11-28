@@ -15,7 +15,27 @@ the bridge signer set version. It adds three keys to the existing bridge store
 (see [Bridge processing records](#bridge-processing-records)), adds or removes
 no store, and the bridge consensus version is unchanged.
 
-## Bridge validity changes
+## Run this binary only from the upgrade height
+
+None of these rules is gated by height: the binary applies them to every
+block it executes. Run it only from the `xitcoin-security-hardening-v2`
+upgrade height, never for earlier blocks:
+
+- Do not install it on a validator or full node before the upgrade halt, and
+  do not use it to synchronize from genesis. It rejects the 65-byte
+  signatures of the `xitcoin-testnet-v2-1` gentxs at `InitChain`, and every
+  earlier transaction signed by `xitcoind` (65 bytes, `V` 0 or 1) or
+  executed under the earlier bridge, gas and admission rules, so replaying
+  history with it fails or diverges.
+- A node that synchronizes from genesis runs each release for its own height
+  range: the earlier binaries up to the upgrade height (see
+  [testnet-status.md](../testnet-status.md)), then this one. With cosmovisor,
+  install this binary as the `xitcoin-security-hardening-v2` upgrade, not as
+  genesis.
+- The `xitcoind` client of this release may be used before the upgrade to
+  sign transactions (its 64-byte signatures are valid on both sides of the
+  upgrade), but not to run the node.
+
 
 Before this release `x/bridge` parsed amounts two ways.
 `Attestation.Validate`, `MsgInitiateOutboundTransfer.ValidateBasic`,
@@ -244,6 +264,16 @@ a signature over the sign bytes is 64 bytes (R || S), without V`); any other
 mismatch fails signature verification, also code 4. Ethereum transactions
 (`MsgEthereumTx`) and precompile calls do not use this verification.
 
+A multisig must also carry exactly one signature per member marked in its
+bit array, in a canonically encoded bit array (no bit set past the last
+member) and a canonically encoded `MultiSignature`: the SDK ignores
+signatures past the marked members, padding bits and non-minimal length
+prefixes, so a third party could otherwise append a signature or flip a
+padding bit in a signed multisig transaction. These are rejected with code 4
+(`multisig carries 3 signatures for 2 members marked in its bit array`,
+`multisig bit array has a bit set past its last member`,
+`multisig signature is not canonically encoded`).
+
 The `xitcoind` keyring signed Cosmos transactions with 65 bytes (`V` 0 or 1)
 until this release. Its signer (`ethsecp256k1.PrivKey.Sign`) now returns the
 64-byte form, so every `tx` command, `tx sign`, `tx multisign` and
@@ -263,13 +293,21 @@ Wallet and client impact:
 - The bridge relayer's Xitcoin submitter signs with `V` 0 or 1 and requires
   65 bytes: it must switch to the 64-byte form before the upgrade height (see
   the operator checklist).
-- `SIGN_MODE_LEGACY_AMINO_JSON` transactions still have the Cosmos SDK
-  encoding malleability of that sign mode (the body and auth info bytes are
-  not signed, see SDK ADR-076). Track them by signer and sequence, not by
-  hash alone.
+- What remains: a `SIGN_MODE_LEGACY_AMINO_JSON` transaction, which Ledger
+  and `tx multisign` produce, signs a JSON rendering of its content, not its
+  `body_bytes` and `auth_info_bytes` (SDK ADR-076). A third party can still
+  re-encode those bytes without invalidating the signatures: the protobuf
+  encoding of the body and auth info (field order, non-minimal varints), the
+  presence of a signer's public key that the account already stores, and,
+  when more multisig members signed than the threshold requires, the removal
+  of the surplus signatures. Track amino-JSON transactions, including every
+  administrative multisig transaction, by signer and sequence, not by hash
+  alone. `SIGN_MODE_DIRECT` transactions of eth_secp256k1 keys (single or
+  multisig) have a single encoding.
 
 [transaction-signatures.md](../transaction-signatures.md) is the client
-reference. There is no state change and no migration.
+reference. The rule needs no state migration, but it is not height-gated:
+see [Run this binary only from the upgrade height](#run-this-binary-only-from-the-upgrade-height).
 
 ## Bridge error codes
 
@@ -433,7 +471,9 @@ Found by the validator admission attack simulations
    `xitcoind` binary (its signatures are valid before and after the upgrade).
    Discard any transaction signed with an older binary and not yet broadcast
    (see [Transaction signature encoding](#transaction-signature-encoding)).
-5. Upgrade every validator binary at the agreed height.
+5. Upgrade every validator binary at the agreed height, not before: the new
+   binary must not execute any block below the upgrade height (see
+   [Run this binary only from the upgrade height](#run-this-binary-only-from-the-upgrade-height)).
 6. After the upgrade, check the upgrade block events and confirm that every
    validator reports `min_self_delegation = 5000000000000000000000000` and a
    self-delegation above it.
