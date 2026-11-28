@@ -7,7 +7,10 @@ valid and what they write, how much gas some EVM transactions use and which
 accounts they create, which Cosmos transaction signatures are valid (see
 [Transaction signature encoding](#transaction-signature-encoding)) and the
 result codes of failed bridge transactions (see
-[Bridge error codes](#bridge-error-codes)), so every validator must switch
+[Bridge error codes](#bridge-error-codes)) and makes the result of a
+transaction independent of the node's mempool (see
+[Mempool removal during block execution](#mempool-removal-during-block-execution)),
+so every validator must switch
 binaries at the same height. Its handler also raises the `min_self_delegation`
 of existing validators to the `x/validatoradmission` minimum, removes
 validator approvals stored under a non-canonical operator spelling and stores
@@ -36,6 +39,7 @@ upgrade height, never for earlier blocks:
   sign transactions (its 64-byte signatures are valid on both sides of the
   upgrade), but not to run the node.
 
+## Bridge validity changes
 
 Before this release `x/bridge` parsed amounts two ways.
 `Attestation.Validate`, `MsgInitiateOutboundTransfer.ValidateBasic`,
@@ -308,6 +312,38 @@ Wallet and client impact:
 [transaction-signatures.md](../transaction-signatures.md) is the client
 reference. The rule needs no state migration, but it is not height-gated:
 see [Run this binary only from the upgrade height](#run-this-binary-only-from-the-upgrade-height).
+
+## Mempool removal during block execution
+
+The SDK lets a Cosmos transaction omit the public key from its signer info
+once the account stores it. When such a transaction is executed in a block,
+BaseApp removes it from the node's application mempool after the ante
+handler and before the messages, and turns an error or a panic of that
+removal into the transaction's result. The EVM mempool read each signer's
+address from the public key of its signer info (the SDK's
+`DefaultSignerExtractionAdapter`) and panicked on the missing key: on a node
+running the EVM mempool the transaction failed with code 111222 (fee and
+sequence consumed, messages not run), while a node whose mempool is disabled
+by its configuration (`mempool.max-txs` below zero, the SDK no-op mempool)
+executed it. Anyone could send such a transaction and any proposer could
+include it, which would split the validators between two application
+hashes. The same lookup also made the EVM mempool refuse the transaction at
+`CheckTx` and the proposal handler leave it out of its blocks.
+
+From this release:
+
+- the EVM mempool, its Cosmos pool and the proposal handler read signer
+  addresses from the transaction's signers (`GetSigners`), which do not
+  depend on the signer info, and otherwise return the same signer data;
+- removing a transaction from the mempool during block execution can no
+  longer change its result: an error or a panic of that removal is logged
+  and ignored, so a node with and a node without the EVM mempool produce the
+  same results and application hash.
+
+Such a transaction executes normally on every node. No state migration is
+needed. The SDK fork has the same pattern (`DefaultSignerExtractionAdapter`
+and BaseApp's finalize-time removal), as do upstream Cosmos SDK and Cosmos
+EVM; the fix is applied on the Xitcoin side.
 
 ## Bridge error codes
 
