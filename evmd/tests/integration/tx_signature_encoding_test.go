@@ -363,6 +363,60 @@ func TestEthSecp256k1MultisigStillLands(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, sdkerrors.ErrUnauthorized.ABCICode(), res.Code, "%s: %s", name, res.Log)
 	}
+
+	// Amino-JSON signatures do not cover the auth info, which carries the bit
+	// array and the mode of each member signature. The SDK ignores signatures
+	// past the marked members, bit array padding and non-minimal length
+	// prefixes in the MultiSignature: a third party could re-encode a signed
+	// multisig transaction in these ways. Each copy is rejected (a rejected
+	// transaction leaves the check state unchanged), and the original lands.
+	signed = build(map[int]func(cryptotypes.PrivKey, []byte) []byte{0: keyringMember, 2: keyringMember})
+	var raw txtypes.TxRaw
+	require.NoError(t, raw.Unmarshal(signed))
+	var multiSignature cryptotypes.MultiSignature
+	require.NoError(t, multiSignature.Unmarshal(raw.Signatures[0]))
+	reencode := func(changeAuthInfo func(*txtypes.ModeInfo_Multi), signature []byte) []byte {
+		var authInfo txtypes.AuthInfo
+		require.NoError(t, authInfo.Unmarshal(raw.AuthInfoBytes))
+		if changeAuthInfo != nil {
+			changeAuthInfo(authInfo.SignerInfos[0].ModeInfo.GetMulti())
+		}
+		authInfoBytes, err := authInfo.Marshal()
+		require.NoError(t, err)
+		copied := txtypes.TxRaw{BodyBytes: raw.BodyBytes, AuthInfoBytes: authInfoBytes, Signatures: [][]byte{signature}}
+		bz, err := copied.Marshal()
+		require.NoError(t, err)
+		return bz
+	}
+	trailing := cryptotypes.MultiSignature{Signatures: append(append([][]byte{}, multiSignature.Signatures...), make([]byte, 64))}
+	trailingBytes, err := trailing.Marshal()
+	require.NoError(t, err)
+	// Field 1 with a two-byte length prefix for a 64-byte member signature.
+	var nonMinimal []byte
+	for _, member := range multiSignature.Signatures {
+		require.Len(t, member, ethsecp256k1.SignatureLength)
+		nonMinimal = append(append(nonMinimal, 0x0a, ethsecp256k1.SignatureLength|0x80, 0x00), member...)
+	}
+	want := map[string]string{
+		"unselected trailing signature":              "multisig carries 3 signatures for 2 members marked in its bit array",
+		"bit array padding bit":                      "multisig bit array has a bit set past its last member",
+		"non-minimal MultiSignature length prefixes": "multisig signature is not canonically encoded",
+	}
+	for name, copied := range map[string][]byte{
+		"unselected trailing signature": reencode(func(multi *txtypes.ModeInfo_Multi) {
+			multi.ModeInfos = append(multi.ModeInfos, multi.ModeInfos[0])
+		}, trailingBytes),
+		"bit array padding bit": reencode(func(multi *txtypes.ModeInfo_Multi) {
+			multi.Bitarray.Elems[0] |= 0x01
+		}, raw.Signatures[0]),
+		"non-minimal MultiSignature length prefixes": reencode(nil, nonMinimal),
+	} {
+		require.NotEqual(t, signed, copied, name)
+		res, err := chain.nw.CheckTx(copied)
+		require.NoError(t, err)
+		requireUnauthorized(t, res, want[name])
+	}
+	requireLands(t, chain, signed)
 }
 
 // TestSignatureLengthOfTheKeyring pins the encodings the node produces,
@@ -379,4 +433,87 @@ func TestSignatureLengthOfTheKeyring(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, recoverable, ethsecp256k1.EIP712SignatureLength)
 	require.Equal(t, sig, recoverable[:64])
+}
+
+// TestSimulationConsumesTheGasOfExecution checks that simulating a
+// transaction consumes the gas that executing it does, for every signing
+// path, so that a gas limit taken from a simulation (`--gas auto`,
+// adjustment 1.0) does not run out of gas in the block. Each case runs on a
+// fresh chain: a simulation reads the committed state, so the fees that the
+// previous block left in the fee collector (moved out at the start of the
+// next block) would make it read a few bytes more than the execution.
+func TestSimulationConsumesTheGasOfExecution(t *testing.T) {
+	keyring := testkeyring.New(4)
+	members := []cryptotypes.PrivKey{keyring.GetPrivKey(1), keyring.GetPrivKey(2), keyring.GetPrivKey(3)}
+	memberPubKeys := make([]cryptotypes.PubKey, len(members))
+	for i, member := range members {
+		memberPubKeys[i] = member.PubKey()
+	}
+	multisigKey := kmultisig.NewLegacyAminoPubKey(2, memberPubKeys)
+	multisigAddr := sdk.AccAddress(multisigKey.Address())
+	sender := keyring.GetKey(1)
+
+	simulate := func(chain signatureTestChain, bz []byte) uint64 {
+		t.Helper()
+		res, err := chain.nw.Simulate(bz)
+		require.NoError(t, err)
+		return res.GasInfo.GasUsed
+	}
+	deliver := func(chain signatureTestChain, bz []byte) (uint32, uint64, string) {
+		t.Helper()
+		block, err := chain.nw.NextBlockWithTxs(bz)
+		require.NoError(t, err)
+		require.Len(t, block.TxResults, 1)
+		return block.TxResults[0].Code, uint64(block.TxResults[0].GasUsed), block.TxResults[0].Log //nolint:gosec // gas used is not negative
+	}
+	setGas := func(chain signatureTestChain, builder client.TxBuilder, gas uint64) {
+		baseFee, err := chain.handler.GetBaseFee()
+		require.NoError(t, err)
+		builder.SetGasLimit(gas)
+		builder.SetFeeAmount(sdk.NewCoins(sdk.NewCoin(chain.nw.GetBaseDenom(), baseFee.BaseFee.MulInt64(int64(gas)).Ceil().RoundInt()))) //nolint:gosec // test gas fits int64
+	}
+
+	for _, tc := range []struct {
+		name string
+		mode signing.SignMode
+		sign func(cryptotypes.PrivKey, []byte) []byte
+	}{
+		{"direct", signing.SignMode_SIGN_MODE_DIRECT, func(p cryptotypes.PrivKey, bz []byte) []byte { return keyringSignature(t, p, bz) }},
+		{"amino-JSON", signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON, func(p cryptotypes.PrivKey, bz []byte) []byte { return keyringSignature(t, p, bz) }},
+		{"EIP-712", signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON, func(p cryptotypes.PrivKey, bz []byte) []byte { return typedDataSignature(t, p, bz) }},
+	} {
+		chain := newSignatureTestChain(t, keyring)
+		// As `--gas auto` does: simulate with an empty signature, use the
+		// simulated gas as the limit, then sign.
+		builder, signerData := chain.unsignedSend(t, sender.AccAddr, sender.Priv.PubKey(), tc.mode)
+		estimate := simulate(chain, chain.encode(t, builder))
+		setGas(chain, builder, estimate)
+		setSingleSignature(t, builder, signerData, tc.mode, tc.sign(sender.Priv, chain.signBytes(t, builder, signerData, tc.mode)))
+		signed := chain.encode(t, builder)
+
+		// The signed transaction simulates to exactly the gas it executes with.
+		simulated := simulate(chain, signed)
+		code, used, log := deliver(chain, signed)
+		require.Zero(t, code, "%s: %s", tc.name, log)
+		require.Equal(t, simulated, used, tc.name)
+		require.LessOrEqual(t, used, estimate, tc.name)
+	}
+
+	// A 2-of-3 multisig: `tx multisign` sets the gas limit, so only the signed
+	// transaction is simulated.
+	chain := newSignatureTestChain(t, keyring, multisigAddr)
+	mode := signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON
+	builder, signerData := chain.unsignedSend(t, multisigAddr, multisigKey, mode)
+	signBytes := chain.signBytes(t, builder, signerData, mode)
+	data := multisig.NewMultisig(len(members))
+	for _, i := range []int{0, 2} {
+		sig := &signing.SingleSignatureData{SignMode: mode, Signature: keyringSignature(t, members[i], signBytes)}
+		require.NoError(t, multisig.AddSignatureFromPubKey(data, sig, memberPubKeys[i], memberPubKeys))
+	}
+	require.NoError(t, builder.SetSignatures(signing.SignatureV2{PubKey: multisigKey, Data: data, Sequence: signerData.Sequence}))
+	signed := chain.encode(t, builder)
+	simulated := simulate(chain, signed)
+	code, used, log := deliver(chain, signed)
+	require.Zero(t, code, log)
+	require.Equal(t, simulated, used, "multisig")
 }

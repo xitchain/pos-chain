@@ -94,6 +94,18 @@ func TestCheckSignatureEncoding(t *testing.T) {
 		}), "multisig member 0: multisig member 1: a 65-byte eth_secp256k1 signature must be an EIP-712 signature"},
 		{"nested multisig, canonical", nestedKey, multiSig(t, nestedMembers, map[int]signing.SignatureData{1: single(ethSig())}), ""},
 		{"structural mismatch: left to verification", ethKey, multiSig(t, members, map[int]signing.SignatureData{0: single(eip712Sig(0))}), ""},
+		{"multisig, unselected trailing signature", multisigKey, withExtraSignature(multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(ethSig())})), "multisig carries 3 signatures for 2 members marked in its bit array"},
+		{"multisig, fewer signatures than marked", multisigKey, withoutLastSignature(multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(ethSig())})), "multisig carries 1 signatures for 2 members marked"},
+		{"multisig, padding bit set", multisigKey, withBitArray(multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(ethSig())}), func(b *cryptotypes.CompactBitArray) {
+			b.Elems[0] |= 0x01
+		}), "multisig bit array has a bit set past its last member"},
+		{"multisig, non-canonical bit count encoding", multisigKey, withBitArray(multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(ethSig())}), func(b *cryptotypes.CompactBitArray) {
+			b.Elems = nil
+			b.ExtraBitsStored = 11 // (0-1)*8 + 11: still 3 bits
+		}), "multisig bit array is not canonically encoded"},
+		{"nested multisig, unselected trailing signature", nestedKey, multiSig(t, nestedMembers, map[int]signing.SignatureData{
+			0: withExtraSignature(multiSig(t, members, map[int]signing.SignatureData{0: single(ethSig()), 1: single(ethSig())})),
+		}), "multisig member 0: multisig carries 3 signatures for 2 members marked"},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -105,6 +117,21 @@ func TestCheckSignatureEncoding(t *testing.T) {
 			require.ErrorContains(t, err, tc.errMsg)
 		})
 	}
+}
+
+func withExtraSignature(data *signing.MultiSignatureData) *signing.MultiSignatureData {
+	data.Signatures = append(data.Signatures, single(ethSig()))
+	return data
+}
+
+func withoutLastSignature(data *signing.MultiSignatureData) *signing.MultiSignatureData {
+	data.Signatures = data.Signatures[:len(data.Signatures)-1]
+	return data
+}
+
+func withBitArray(data *signing.MultiSignatureData, change func(*cryptotypes.CompactBitArray)) *signing.MultiSignatureData {
+	change(data.BitArray)
+	return data
 }
 
 type accountKeeperStub struct {

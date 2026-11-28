@@ -1,6 +1,10 @@
 package cosmos
 
 import (
+	"bytes"
+	"errors"
+	"fmt"
+
 	anteinterfaces "github.com/xitcoin-xtc/pos-chain/ante/interfaces"
 	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 
@@ -10,6 +14,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	errortypes "github.com/cosmos/cosmos-sdk/types/errors"
+	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	authante "github.com/cosmos/cosmos-sdk/x/auth/ante"
 	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
@@ -38,13 +43,16 @@ func NewSignatureEncodingDecorator(ak anteinterfaces.AccountKeeper) SignatureEnc
 	return SignatureEncodingDecorator{ak: ak}
 }
 
-// AnteHandle implements sdk.AnteDecorator.
-func (d SignatureEncodingDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
-	// Simulations carry empty signatures and are never verified.
-	if simulate {
-		return next(ctx, tx, simulate)
-	}
+// protoTxProvider exposes the raw signatures of a decoded transaction.
+type protoTxProvider interface {
+	GetProtoTx() *txtypes.Tx
+}
 
+// AnteHandle implements sdk.AnteDecorator.
+//
+// A simulation runs the same reads as an execution and skips only the
+// verdict (its signatures are empty), so that it consumes the same gas.
+func (d SignatureEncodingDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	sigTx, ok := tx.(authsigning.SigVerifiableTx)
 	if !ok {
 		return ctx, errorsmod.Wrap(errortypes.ErrTxDecode, "invalid transaction type")
@@ -60,19 +68,34 @@ func (d SignatureEncodingDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 	if len(sigs) != len(signers) {
 		return ctx, errorsmod.Wrapf(errortypes.ErrUnauthorized, "invalid number of signer;  expected: %d, got %d", len(signers), len(sigs))
 	}
+	var rawSigs [][]byte
+	if provider, ok := tx.(protoTxProvider); ok && provider.GetProtoTx() != nil {
+		rawSigs = provider.GetProtoTx().Signatures
+	}
 
 	for i, sig := range sigs {
-		acc, err := authante.GetSignerAcc(ctx, d.ak, signers[i])
-		if err != nil {
-			return ctx, err
-		}
-		pubKey := acc.GetPubKey()
+		// The key of the signer info; the stored one when the transaction
+		// omits it (SetPubKeyDecorator has checked that both belong to the
+		// signer).
+		pubKey := sig.PubKey
 		if pubKey == nil {
-			// Reported by signature verification.
+			acc, err := authante.GetSignerAcc(ctx, d.ak, signers[i])
+			if err != nil {
+				return ctx, err
+			}
+			pubKey = acc.GetPubKey()
+		}
+		if simulate || pubKey == nil {
+			// A missing key is reported by signature verification.
 			continue
 		}
 		if err := CheckSignatureEncoding(pubKey, sig.Data); err != nil {
 			return ctx, errorsmod.Wrapf(errortypes.ErrUnauthorized, "signature %d: %s", i, err)
+		}
+		if multi, ok := sig.Data.(*signing.MultiSignatureData); ok && i < len(rawSigs) {
+			if err := checkMultiSignatureBytes(rawSigs[i], multi); err != nil {
+				return ctx, errorsmod.Wrapf(errortypes.ErrUnauthorized, "signature %d: %s", i, err)
+			}
 		}
 	}
 
@@ -81,8 +104,12 @@ func (d SignatureEncodingDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 
 // CheckSignatureEncoding checks the encoding of every eth_secp256k1
 // signature in data, including the members of a multisig and of nested
-// multisigs. Structural mismatches between the key and the signature data
-// are left to signature verification, which rejects them.
+// multisigs, and that a multisig carries exactly one signature per member
+// marked in a canonically encoded bit array: the SDK ignores signatures
+// beyond the marked members and padding bits, which would otherwise let a
+// third party re-encode a multisig transaction. Structural mismatches
+// between the key and the signature data are left to signature
+// verification, which rejects them.
 func CheckSignatureEncoding(pubKey cryptotypes.PubKey, data signing.SignatureData) error {
 	switch pk := pubKey.(type) {
 	case *ethsecp256k1.PubKey:
@@ -97,21 +124,68 @@ func CheckSignatureEncoding(pubKey cryptotypes.PubKey, data signing.SignatureDat
 			return nil
 		}
 		members := pk.GetPubKeys()
-		if multi.BitArray.Count() != len(members) {
+		count := multi.BitArray.Count()
+		if count != len(members) {
 			return nil
+		}
+		if err := checkCanonicalBitArray(multi.BitArray); err != nil {
+			return err
+		}
+		if marked := multi.BitArray.NumTrueBitsBefore(count); len(multi.Signatures) != marked {
+			return fmt.Errorf("multisig carries %d signatures for %d members marked in its bit array", len(multi.Signatures), marked)
 		}
 		next := 0
 		for i, member := range members {
 			if !multi.BitArray.GetIndex(i) {
 				continue
 			}
-			if next >= len(multi.Signatures) {
-				return nil
-			}
 			if err := CheckSignatureEncoding(member, multi.Signatures[next]); err != nil {
 				return errorsmod.Wrapf(err, "multisig member %d", i)
 			}
 			next++
+		}
+	}
+	return nil
+}
+
+// checkCanonicalBitArray requires the encoding that NewCompactBitArray
+// produces: as many bytes as the bits need, ExtraBitsStored = bits mod 8 and
+// no bit set past the last member.
+func checkCanonicalBitArray(bitArray *cryptotypes.CompactBitArray) error {
+	count := bitArray.Count()
+	if bitArray.ExtraBitsStored > 7 || len(bitArray.Elems) != (count+7)/8 {
+		return errors.New("multisig bit array is not canonically encoded")
+	}
+	if extra := bitArray.ExtraBitsStored; extra > 0 {
+		if padding := byte(1)<<(8-extra) - 1; bitArray.Elems[len(bitArray.Elems)-1]&padding != 0 {
+			return errors.New("multisig bit array has a bit set past its last member")
+		}
+	}
+	return nil
+}
+
+// checkMultiSignatureBytes requires the canonical protobuf encoding of a
+// MultiSignature (and of nested ones): the SDK decoder also accepts, for
+// example, non-minimal length prefixes, which are another encoding of the
+// same signatures.
+func checkMultiSignatureBytes(raw []byte, data *signing.MultiSignatureData) error {
+	var decoded cryptotypes.MultiSignature
+	if err := decoded.Unmarshal(raw); err != nil {
+		// The SDK decoder already rejected it.
+		return nil
+	}
+	canonical, err := decoded.Marshal()
+	if err != nil {
+		return err
+	}
+	if !bytes.Equal(canonical, raw) {
+		return errors.New("multisig signature is not canonically encoded")
+	}
+	for i, sub := range data.Signatures {
+		if nested, ok := sub.(*signing.MultiSignatureData); ok && i < len(decoded.Signatures) {
+			if err := checkMultiSignatureBytes(decoded.Signatures[i], nested); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
