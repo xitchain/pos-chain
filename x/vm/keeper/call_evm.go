@@ -100,21 +100,26 @@ func (k Keeper) CallEVMWithData(ctx sdk.Context, stateDB *statedb.StateDB, from 
 		return nil, err
 	}
 
+	// Inside a stateful precompile call, ctx carries the call's own gas
+	// meter, limited to the gas that the EVM gave the precompile, and the
+	// precompile charges the EVM caller what that meter consumed, even when
+	// it fails (cmn.RunNativeAction). An internal call made there, with the
+	// precompile's StateDB (callFromPrecompile) or with a StateDB of its own
+	// (an ERC-20 balanceOf query), that fails is charged the gas it used
+	// before refunds, instead of resetting the meter to its limit, which
+	// would make the precompile call consume all its gas, whereas the EVM
+	// hands the remaining gas of a reverted call back to the caller. Not the
+	// gas after refunds: the refund counter of the precompile's StateDB is
+	// the enclosing transaction's (it holds every refund the transaction
+	// earned before the call), and a failed call earns none, its state
+	// changes being reverted. An exceptional halt (out of gas, invalid
+	// opcode) still consumes all the gas the internal call was given.
+	// Elsewhere (a Cosmos transaction such as MsgConvertERC20) a failed
+	// internal call consumes the whole gas limit of the transaction.
+	inPrecompile := callFromPrecompile || types.IsPrecompileCall(ctx)
+
 	if res.Failed() {
-		if callFromPrecompile {
-			// ctx carries the gas meter of the precompile call, limited to
-			// the gas that the EVM gave the precompile, and the precompile
-			// charges what that meter consumed (cmn.RunNativeAction), even
-			// when it fails. Resetting the meter to its limit would make a
-			// reverted internal call consume all that gas, whereas the EVM
-			// hands the remaining gas of a reverted call back to the caller.
-			// Charge the gas the internal call consumed instead, before
-			// refunds: the refund counter is the enclosing transaction's
-			// (the StateDB is shared, so it holds every refund the
-			// transaction earned before the precompile call), and a failed
-			// call earns none, its state changes being reverted. An
-			// exceptional halt (out of gas, invalid opcode) still consumes
-			// all the gas the internal call was given.
+		if inPrecompile {
 			ctx.GasMeter().ConsumeGas(res.MaxUsedGas, "apply evm message")
 		} else {
 			k.ResetGasMeterAndConsumeGas(ctx, ctx.GasMeter().Limit())

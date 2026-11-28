@@ -1,0 +1,183 @@
+{
+  "_format": "hh-sol-artifact-1",
+  "contractName": "RevertingBalanceERC20",
+  "sourceName": "solidity/precompiles/testutil/contracts/RevertingBalanceERC20.sol",
+  "abi": [
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        },
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "name": "allowance",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "pure",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        },
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "name": "approve",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "",
+          "type": "bool"
+        }
+      ],
+      "stateMutability": "pure",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        }
+      ],
+      "name": "balanceOf",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "pure",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "decimals",
+      "outputs": [
+        {
+          "internalType": "uint8",
+          "name": "",
+          "type": "uint8"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "name",
+      "outputs": [
+        {
+          "internalType": "string",
+          "name": "",
+          "type": "string"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "symbol",
+      "outputs": [
+        {
+          "internalType": "string",
+          "name": "",
+          "type": "string"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [],
+      "name": "totalSupply",
+      "outputs": [
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "stateMutability": "view",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        },
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "name": "transfer",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "",
+          "type": "bool"
+        }
+      ],
+      "stateMutability": "pure",
+      "type": "function"
+    },
+    {
+      "inputs": [
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        },
+        {
+          "internalType": "address",
+          "name": "",
+          "type": "address"
+        },
+        {
+          "internalType": "uint256",
+          "name": "",
+          "type": "uint256"
+        }
+      ],
+      "name": "transferFrom",
+      "outputs": [
+        {
+          "internalType": "bool",
+          "name": "",
+          "type": "bool"
+        }
+      ],
+      "stateMutability": "pure",
+      "type": "function"
+    }
+  ],
+  "bytecode": "0x608080604052346100165761030a908161001b8239f35b5f80fdfe608060408181526004361015610013575f80fd5b5f91823560e01c90816306fdde03146101dc57508063095ea7b3146100b257806318160ddd146101b557806323b872dd14610187578063313ce5671461016c57806370a082311461011a57806395d89b41146100b7578063a9059cbb146100b25763dd62ed3e14610082575f80fd5b346100ae57806003193601126100ae579060209161009e61027f565b506100a7610299565b5051908152f35b5080fd5b6102af565b50346100ae57816003193601126100ae5780519080820182811067ffffffffffffffff82111761010657610102935081526003825262292b2160e91b60208301525191829182610238565b0390f35b634e487b7160e01b84526041600452602484fd5b50346100ae5760203660031901126100ae5760649061013761027f565b505162461bcd60e51b815260206004820152601160248201527062616c616e63654f66207265766572747360781b6044820152fd5b50346100ae57816003193601126100ae576020905160128152f35b50346100ae5760603660031901126100ae576020906101a461027f565b506101ad610299565b505160018152f35b50346100ae57816003193601126100ae57602090516c0c9f2c9cd04674edea400000008152f35b9190503461023457826003193601126102345780820182811067ffffffffffffffff82111761010657610102935081526011825270526576657274696e672042616c616e636560781b60208301525191829182610238565b8280fd5b602080825282518183018190529093925f5b82811061026b57505060409293505f838284010152601f8019910116010190565b81810186015184820160400152850161024a565b600435906001600160a01b038216820361029557565b5f80fd5b602435906001600160a01b038216820361029557565b34610295576040366003190112610295576102c861027f565b50602060405160018152f3fea2646970667358221220ac76a1cb0270ea233a697f4b4cd63b2d2cc73290c9c82d83c5af552b1ddb4ed064736f6c63430008140033",
+  "deployedBytecode": "0x608060408181526004361015610013575f80fd5b5f91823560e01c90816306fdde03146101dc57508063095ea7b3146100b257806318160ddd146101b557806323b872dd14610187578063313ce5671461016c57806370a082311461011a57806395d89b41146100b7578063a9059cbb146100b25763dd62ed3e14610082575f80fd5b346100ae57806003193601126100ae579060209161009e61027f565b506100a7610299565b5051908152f35b5080fd5b6102af565b50346100ae57816003193601126100ae5780519080820182811067ffffffffffffffff82111761010657610102935081526003825262292b2160e91b60208301525191829182610238565b0390f35b634e487b7160e01b84526041600452602484fd5b50346100ae5760203660031901126100ae5760649061013761027f565b505162461bcd60e51b815260206004820152601160248201527062616c616e63654f66207265766572747360781b6044820152fd5b50346100ae57816003193601126100ae576020905160128152f35b50346100ae5760603660031901126100ae576020906101a461027f565b506101ad610299565b505160018152f35b50346100ae57816003193601126100ae57602090516c0c9f2c9cd04674edea400000008152f35b9190503461023457826003193601126102345780820182811067ffffffffffffffff82111761010657610102935081526011825270526576657274696e672042616c616e636560781b60208301525191829182610238565b8280fd5b602080825282518183018190529093925f5b82811061026b57505060409293505f838284010152601f8019910116010190565b81810186015184820160400152850161024a565b600435906001600160a01b038216820361029557565b5f80fd5b602435906001600160a01b038216820361029557565b34610295576040366003190112610295576102c861027f565b50602060405160018152f3fea2646970667358221220ac76a1cb0270ea233a697f4b4cd63b2d2cc73290c9c82d83c5af552b1ddb4ed064736f6c63430008140033",
+  "linkReferences": {},
+  "deployedLinkReferences": {}
+}

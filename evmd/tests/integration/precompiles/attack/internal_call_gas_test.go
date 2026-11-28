@@ -1,12 +1,12 @@
 package attack
 
 // An ICS-20 transfer of a native ERC-20 token converts the sender's tokens
-// first, with an internal EVM call of the token's `transfer` made from the
-// precompile (x/erc20 ConvertERC20IntoCoinsForNativeToken). When that
-// internal call fails, the precompile call fails and keeps only the gas it
-// consumed, internal call included. Before, CallEVMWithData reset the
-// precompile's gas meter to its limit, so the failed call consumed all the
-// gas the EVM had given the precompile.
+// first, with internal EVM calls made from the precompile (x/erc20
+// ConvertERC20IntoCoinsForNativeToken): `balanceOf` queries and the token's
+// `transfer`. When an internal call fails, the precompile call fails and
+// keeps only the gas it consumed, internal call included. Before,
+// CallEVMWithData reset the precompile's gas meter to its limit, so the
+// failed call consumed all the gas the EVM had given the precompile.
 
 import (
 	"math/big"
@@ -103,6 +103,23 @@ func TestFailingInternalERC20CallChargesOnlyTheGasUsed(t *testing.T) {
 		// failed call consumed all the gas the precompile was given.
 		require.Less(t, res.MaxUsedGas, uint64(gasLimit/4), "the failed internal call consumed the forwarded gas")
 		require.Greater(t, res.MaxUsedGas, uint64(2*21_000), "the internal calls were not charged")
+	})
+
+	t.Run("a token whose balanceOf reverts", func(t *testing.T) {
+		// x/erc20 queries the token balance of its module account with
+		// CallEVM (not callFromPrecompile) before the transfer. The query
+		// runs on the precompile's context, so it too is charged the gas it
+		// used when it reverts, not all the gas the precompile was given.
+		reverting := c.deploy(t, c.users[0], loadContract(t, testcontracts.LoadRevertingBalanceERC20Contract), nil)
+		c.commitCosmosTx(t, c.users[0], &erc20types.MsgRegisterERC20{Signer: c.users[0].acc.String(), Erc20Addresses: []string{reverting.Hex()}})
+		sender := c.users[1]
+		res := simulateAndDeliver(t, sender, ics20, ics20TransferInput(t, reverting, sender.addr, big.NewInt(1)))
+		require.Equal(t, "execution reverted", res.VmError, "the conversion must fail")
+		reason, err := abi.UnpackRevert(res.Ret)
+		require.NoError(t, err)
+		require.Contains(t, reason, "failed to retrieve balance", "the balanceOf query must be what fails")
+		t.Logf("failed ICS-20 transfer of a token whose balanceOf reverts: %d of %d gas used", res.MaxUsedGas, gasLimit)
+		require.Less(t, res.MaxUsedGas, uint64(gasLimit/4), "the failed query consumed the forwarded gas")
 	})
 
 	t.Run("refunds earned before the call do not pay for it", func(t *testing.T) {
