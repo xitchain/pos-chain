@@ -108,14 +108,22 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	}
 
 	bz, err = action(ctx)
-	if err != nil {
-		return bz, err
-	}
 
+	// Charge the native work whether or not the action succeeded. A failed
+	// action makes RunNativeAction revert, and the EVM hands the remaining
+	// gas of a reverted call back to the caller: like any EVM call, the
+	// precompile call keeps the gas it consumed up to the failure. Charging
+	// only on success let a failing call do its Cosmos work (store reads,
+	// keeper logic, query snapshots) for free, as many times per transaction
+	// as the precompile call limit allows.
 	cost := ctx.GasMeter().GasConsumed() - initialGas
 
 	if !contract.UseGas(cost, nil, tracing.GasChangeCallPrecompiledContract) {
 		return nil, vm.ErrOutOfGas
+	}
+
+	if err != nil {
+		return nil, err
 	}
 
 	if balanceHandler != nil {
