@@ -79,6 +79,22 @@ contract PrecompileAttacker {
         lastDelegationSucceeded = succeeded;
     }
 
+    /// @dev Calls `target` with `data` `attempts` times, carrying on after
+    /// each failure, and returns the number of calls that failed. With a
+    /// failing precompile call (a delegation above the balance, say) each
+    /// attempt runs the Cosmos module and then reverts; a failed precompile
+    /// call keeps the gas it consumed, so the transaction pays for every
+    /// attempt.
+    function repeatCall(address target, bytes calldata data, uint256 attempts) external returns (uint256 failures) {
+        for (uint256 i = 0; i < attempts; i++) {
+            (bool ok, ) = target.call(data);
+            if (!ok) {
+                failures += 1;
+            }
+        }
+        completed += 1;
+    }
+
     function malformedCall() internal {
         (bool ok, ) = ICS20_PRECOMPILE_ADDRESS.call(hex"01");
         ok;
