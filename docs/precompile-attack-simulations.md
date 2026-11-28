@@ -56,6 +56,7 @@ tokens they back.
 | `TestInternalCallGasIsCappedAndCharged` | GHSA-p8x8-4gg6-prcc: a registered token whose `transfer` burns gas and then makes the StateDB commit fail: the gas is charged, and the internal call never gets more gas than the transaction has |
 | `TestFailingPrecompileCallLoopIsChargedPerCall` | a contract repeats a failing delegation (above its balance, on top of an existing delegation) 1, 10 and 19 times: each failed call is charged the native gas it consumed, so the transaction gas grows linearly, by about 73,000 gas per call |
 | `TestFailingPrecompileCallsSimulateAsDelivered` | failing undelegations and failing queries in a loop: simulating the transaction reports exactly the gas that its execution in a block uses |
+| `TestFailingInternalERC20CallChargesOnlyTheGasUsed` | an ICS-20 transfer of a native ERC-20 token whose conversion fails in the token's `transfer` (an internal EVM call made by the precompile): the failed call is charged the gas it used, not all the gas it was given; refunds earned earlier in the transaction do not pay for it; a contract can carry on after each failure; simulate and deliver agree |
 | `TestTouchedEmptyAccountsAreNotWritten` | `AccountToucher` STATICCALLs 50 fresh addresses and three precompiles: no account is created (EIP-161); a transaction that touches addresses and funds a recipient creates only the recipient's account; an existing empty account is kept; a CREATE2 address touched while empty, then funded, then deployed keeps its account number and funds |
 
 The direct-call tests check the same properties without a contract:
@@ -78,6 +79,7 @@ ERC-20 precompiles, WERC20 included, cost `RequiredGas`, failed or not) and
 | a failed precompile call was not charged the native gas it consumed (a failing staking delegation: 59,815 gas of work, 7,880 charged), so a contract could repeat it up to 20 times per transaction at about an eighth of its cost | `RunNativeAction` charges the consumed gas before reverting |
 | an account that an EVM call only touched was written as a new, empty auth account (53 touched addresses: 53 accounts, about 3,100 gas each) | the StateDB does not write an account that it created and that stays empty, without storage (EIP-161) |
 | `cmn.QueryContext` reverted the writes of a query but kept its events, which the `BalanceHandler` turns into EVM balance changes | the events are restored with the writes |
+| a failed internal EVM call made by a precompile (the token `transfer` of an ICS-20 transfer of a native ERC-20) reset the precompile's gas meter to its limit, so the precompile call consumed all its gas (2,000,000 of a 2,000,000 gas limit; after: 175,741) | `CallEVMWithData` charges the gas the internal call used, before refunds, when called from a precompile |
 
 All of these change transaction outcomes or gas and ship with the
 `xitcoin-security-hardening-v2` upgrade.
