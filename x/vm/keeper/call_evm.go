@@ -101,7 +101,24 @@ func (k Keeper) CallEVMWithData(ctx sdk.Context, stateDB *statedb.StateDB, from 
 	}
 
 	if res.Failed() {
-		k.ResetGasMeterAndConsumeGas(ctx, ctx.GasMeter().Limit())
+		if callFromPrecompile {
+			// ctx carries the gas meter of the precompile call, limited to
+			// the gas that the EVM gave the precompile, and the precompile
+			// charges what that meter consumed (cmn.RunNativeAction), even
+			// when it fails. Resetting the meter to its limit would make a
+			// reverted internal call consume all that gas, whereas the EVM
+			// hands the remaining gas of a reverted call back to the caller.
+			// Charge the gas the internal call consumed instead, before
+			// refunds: the refund counter is the enclosing transaction's
+			// (the StateDB is shared, so it holds every refund the
+			// transaction earned before the precompile call), and a failed
+			// call earns none, its state changes being reverted. An
+			// exceptional halt (out of gas, invalid opcode) still consumes
+			// all the gas the internal call was given.
+			ctx.GasMeter().ConsumeGas(res.MaxUsedGas, "apply evm message")
+		} else {
+			k.ResetGasMeterAndConsumeGas(ctx, ctx.GasMeter().Limit())
+		}
 		return res, errorsmod.Wrap(types.ErrVMExecution, res.VmError)
 	}
 
