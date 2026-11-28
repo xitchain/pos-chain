@@ -58,9 +58,11 @@ const SecurityHardeningUpgradeName = "xitcoin-security-hardening-v1"
 // transaction signature of an eth_secp256k1 key has a single accepted
 // encoding (64 bytes R || S over the sign bytes, 65 bytes R || S || V with V
 // 27 or 28 matching the key over their EIP-712 representation), so a signed
-// transaction has one valid encoding and one hash, and x/bridge failures
-// report registered codes in codespace "bridge" instead of code 1. It adds or
-// removes no store.
+// transaction has one valid encoding and one hash, x/bridge failures
+// report registered codes in codespace "bridge" instead of code 1, and the
+// result of a transaction no longer depends on whether the node runs the EVM
+// mempool (its removal during FinalizeBlock cannot fail a transaction). It
+// adds or removes no store.
 const SecurityHardeningV2UpgradeName = "xitcoin-security-hardening-v2"
 
 func (app EVMD) RegisterUpgradeHandlers() {
