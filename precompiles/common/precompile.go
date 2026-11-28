@@ -11,6 +11,7 @@ import (
 	"github.com/holiman/uint256"
 
 	"github.com/xitcoin-xtc/pos-chain/x/vm/statedb"
+	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -93,6 +94,10 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	ctx = ctx.WithGasMeter(storetypes.NewGasMeter(contract.Gas)).
 		WithKVGasConfig(p.KvGasConfig).
 		WithTransientKVGasConfig(p.TransientKVGasConfig)
+	// Mark the context, so that an internal EVM call made on it (or on a
+	// context derived from it) charges this gas meter the gas it used
+	// instead of treating it as a transaction's (see CallEVMWithData).
+	ctx = evmtypes.WithPrecompileCall(ctx)
 
 	defer HandleGasError(ctx, contract, initialGas, &err)()
 
