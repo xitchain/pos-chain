@@ -41,7 +41,7 @@ func NewCosmosTxStore(l log.Logger) *CosmosTxStore {
 	return &CosmosTxStore{
 		txs:             make(map[string]cosmosTxBucket),
 		logger:          l,
-		signerExtractor: sdkmempool.NewDefaultSignerExtractionAdapter(),
+		signerExtractor: NewCosmosSignerExtractionAdapter(),
 	}
 }
 

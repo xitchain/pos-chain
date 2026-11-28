@@ -125,13 +125,14 @@ func NewRecheckMempool(
 	blockchain *Blockchain,
 	logger log.Logger,
 ) *RecheckMempool {
-	signerExtractor := sdkmempool.NewDefaultSignerExtractionAdapter()
+	signerExtractor := NewCosmosSignerExtractionAdapter()
 	cosmosMempoolConfig := cosmosPoolConfig(
 		blockchain,
 		defaultCosmosPoolConfig,
 		maxTxs,
 		onTransactionReplace(reapList, signerExtractor, reserver, logger),
 	)
+	cosmosMempoolConfig.SignerExtractor = signerExtractor
 
 	return &RecheckMempool{
 		ExtMempool:      sdkmempool.NewPriorityMempool(cosmosMempoolConfig),

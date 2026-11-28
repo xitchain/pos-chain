@@ -18,6 +18,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
+	sdkserver "github.com/cosmos/cosmos-sdk/server"
 	simutils "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
@@ -32,6 +33,18 @@ func init() {
 
 // CreateEvmd creates an evm app for integration tests
 func CreateEvmd(chainID string, evmChainID uint64, customBaseAppOptions ...func(*baseapp.BaseApp)) evm.EvmApp {
+	return createEvmd(chainID, evmChainID, nil, customBaseAppOptions...)
+}
+
+// CreateEvmdWithoutAppMempool creates an evm app whose application mempool
+// is disabled by the node configuration (mempool max-txs below zero), so
+// that it uses the Cosmos SDK no-op mempool. A node operator may run a node
+// this way; it must execute every block exactly as a node with the mempool.
+func CreateEvmdWithoutAppMempool(chainID string, evmChainID uint64, customBaseAppOptions ...func(*baseapp.BaseApp)) evm.EvmApp {
+	return createEvmd(chainID, evmChainID, map[string]any{sdkserver.FlagMempoolMaxTxs: -1}, customBaseAppOptions...)
+}
+
+func createEvmd(chainID string, evmChainID uint64, extraAppOptions map[string]any, customBaseAppOptions ...func(*baseapp.BaseApp)) evm.EvmApp {
 	// A temporary home directory is created and used to prevent race conditions
 	// related to home directory locks in chains that use the WASM module.
 	defaultNodeHome, err := os.MkdirTemp("", "evmd-temp-homedir")
@@ -43,6 +56,9 @@ func CreateEvmd(chainID string, evmChainID uint64, customBaseAppOptions ...func(
 	logger := log.NewNopLogger()
 	loadLatest := true
 	appOptions := NewAppOptionsWithFlagHomeAndChainID(defaultNodeHome, evmChainID)
+	for key, value := range extraAppOptions {
+		appOptions[key] = value
+	}
 	// Legacy integration suites submit governance proposals; release
 	// binaries cannot enable this.
 	evmd.EnableGovernanceProposalSubmissionForTests(true)

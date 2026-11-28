@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -232,7 +233,7 @@ func NewMempool(
 		pendingTxProposalTimeout: config.PendingTxProposalTimeout,
 		reapList:                 reapList,
 		txTracker:                txTracker,
-		signerExtractor:          NewEthSignerExtractionAdapter(sdkmempool.NewDefaultSignerExtractionAdapter()),
+		signerExtractor:          NewEthSignerExtractionAdapter(NewCosmosSignerExtractionAdapter()),
 	}
 
 	// Setup queues
@@ -437,7 +438,32 @@ func (m *Mempool) Remove(tx sdk.Tx) error {
 //   - during tx re-execution by BlockSTM
 //   - during tx execution by OptimisticExecution that fails
 //     and then inside another finalizeBlock() (e.g. consensus round increment)
-func (m *Mempool) RemoveWithReason(_ context.Context, tx sdk.Tx, reason sdkmempool.RemoveReason) error {
+//
+// NOTE #3: during FinalizeBlock (CallerRunTxFinalize) BaseApp runs this after
+// the ante handler and before the messages, and turns a returned error or a
+// panic into the transaction's result. The mempool is local node state: a
+// node may run without it, so its bookkeeping must never change a result.
+// For that caller every error is logged and dropped and every panic is
+// recovered.
+func (m *Mempool) RemoveWithReason(ctx context.Context, tx sdk.Tx, reason sdkmempool.RemoveReason) (err error) {
+	if reason.Caller != sdkmempool.CallerRunTxFinalize {
+		return m.removeWithReason(ctx, tx, reason)
+	}
+
+	defer func() {
+		if r := recover(); r != nil {
+			m.logger.Error("panic removing a finalized transaction from the mempool; ignored",
+				"err", r, "stack", string(debug.Stack()))
+			err = nil
+		}
+	}()
+	if err := m.removeWithReason(ctx, tx, reason); err != nil {
+		m.logger.Error("failed to remove a finalized transaction from the mempool; ignored", "err", err)
+	}
+	return nil
+}
+
+func (m *Mempool) removeWithReason(_ context.Context, tx sdk.Tx, reason sdkmempool.RemoveReason) error {
 	msgEthereumTx, err := evmTxFromCosmosTx(tx)
 	switch {
 	case errors.Is(err, ErrNoMessages):
