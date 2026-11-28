@@ -36,9 +36,14 @@ func TestPrivKey(t *testing.T) {
 	expectedSig, err := secp256k1.Sign(sigHash.Bytes(), privKey.Bytes())
 	require.NoError(t, err)
 
+	// Sign returns the Cosmos form R || S, SignRecoverable the Ethereum form
+	// R || S || V.
 	sig, err := privKey.Sign(sigHash.Bytes())
 	require.NoError(t, err)
-	require.Equal(t, expectedSig, sig)
+	require.Equal(t, expectedSig[:64], sig)
+	recoverable, err := privKey.SignRecoverable(sigHash.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, expectedSig, recoverable)
 }
 
 func TestPrivKey_PubKey(t *testing.T) {

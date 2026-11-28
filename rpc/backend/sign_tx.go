@@ -15,6 +15,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 	evmtrace "github.com/xitcoin-xtc/pos-chain/trace"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
 
@@ -127,9 +128,14 @@ func (b *Backend) Sign(address common.Address, data hexutil.Bytes) (hexutil.Byte
 	}
 
 	// Sign the requested hash with the wallet
-	signature, _, err := b.ClientCtx.Keyring.SignByAddress(from, data, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+	signature, pubKey, err := b.ClientCtx.Keyring.SignByAddress(from, data, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
 	if err != nil {
 		b.Logger.Error("keyring.SignByAddress failed", "address", address.Hex())
+		return nil, err
+	}
+	// The keyring returns the 64-byte Cosmos form R || S: add the recovery ID.
+	signature, err = ethsecp256k1.RecoverableSignature(pubKey, ethsecp256k1.SigningDigest(data), signature)
+	if err != nil {
 		return nil, err
 	}
 
@@ -153,9 +159,14 @@ func (b *Backend) SignTypedData(address common.Address, typedData apitypes.Typed
 	}
 
 	// Sign the requested hash with the wallet
-	signature, _, err := b.ClientCtx.Keyring.SignByAddress(from, sigHash, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+	signature, pubKey, err := b.ClientCtx.Keyring.SignByAddress(from, sigHash, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
 	if err != nil {
 		b.Logger.Error("keyring.SignByAddress failed", "address", address.Hex())
+		return nil, err
+	}
+	// The keyring returns the 64-byte Cosmos form R || S: add the recovery ID.
+	signature, err = ethsecp256k1.RecoverableSignature(pubKey, sigHash, signature)
+	if err != nil {
 		return nil, err
 	}
 

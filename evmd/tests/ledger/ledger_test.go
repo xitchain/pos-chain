@@ -3,14 +3,17 @@ package ledger_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 
 	"github.com/spf13/cobra"
 
 	//nolint:revive // dot imports are fine for Ginkgo
 	. "github.com/onsi/ginkgo/v2"
 
+	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 	"github.com/xitcoin-xtc/pos-chain/crypto/hd"
 	"github.com/xitcoin-xtc/pos-chain/encoding"
+	"github.com/xitcoin-xtc/pos-chain/ethereum/eip712"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/ledger/mocks"
 	"github.com/xitcoin-xtc/pos-chain/server/config"
 	"github.com/xitcoin-xtc/pos-chain/testutil"
@@ -21,16 +24,34 @@ import (
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdktestutil "github.com/cosmos/cosmos-sdk/testutil"
 	sdktestutilcli "github.com/cosmos/cosmos-sdk/testutil/cli"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
+	authsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	bankcli "github.com/cosmos/cosmos-sdk/x/bank/client/cli"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
 
 var (
-	signOkMock = func(_ []uint32, msg []byte) ([]byte, error) {
-		return s.privKey.Sign(msg)
+	// signOkMock signs as the Ledger Ethereum app behind wallets/ledger does:
+	// the EIP-712 typed data of the sign document, 65 bytes with V 27 or 28.
+	signOkMock = func(_ []uint32, signDoc []byte) ([]byte, error) {
+		eip712Bytes, err := eip712.GetEIP712BytesForMsg(signDoc)
+		if err != nil {
+			return nil, err
+		}
+		privKey, ok := s.privKey.(*ethsecp256k1.PrivKey)
+		if !ok {
+			return nil, fmt.Errorf("unexpected key type %T", s.privKey)
+		}
+		signature, err := privKey.SignRecoverable(eip712Bytes)
+		if err != nil {
+			return nil, err
+		}
+		signature[64] += ethsecp256k1.EIP712RecoveryOffset
+		return signature, nil
 	}
 
 	signErrMock = func([]uint32, []byte) ([]byte, error) {
@@ -110,6 +131,10 @@ var _ = Describe("Ledger CLI and keyring functionality: ", func() {
 		BeforeEach(func() {
 			krHome = s.T().TempDir()
 			encCfg = encoding.MakeConfig(config.DefaultEVMChainID)
+			// The Ledger signs the EIP-712 typed data of the amino-JSON sign
+			// document, which needs the message types (the application
+			// registers every module's in its encoding configuration).
+			banktypes.RegisterLegacyAminoCodec(encCfg.Amino)
 
 			var err error
 
@@ -149,13 +174,30 @@ var _ = Describe("Ledger CLI and keyring functionality: ", func() {
 					ledgerAddr, err := keyRecord.GetAddress()
 					s.Require().NoError(err, "can't retirieve ledger addr from a keyring")
 
-					msg := []byte("test message")
+					// The Ledger signs the amino-JSON sign document of a transaction.
+					builder := encCfg.TxConfig.NewTxBuilder()
+					s.Require().NoError(builder.SetMsgs(banktypes.NewMsgSend(ledgerAddr, ledgerAddr, sdk.NewCoins(sdk.NewCoin(baseDenom, math.NewInt(1))))))
+					builder.SetGasLimit(200000)
+					builder.SetFeeAmount(sdk.NewCoins(sdk.NewCoin(baseDenom, math.NewInt(1000))))
+					pubKey := keyRecordPubKey(keyRecord)
+					s.Require().NoError(builder.SetSignatures(signingtypes.SignatureV2{
+						PubKey: pubKey, Data: &signingtypes.SingleSignatureData{SignMode: signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON},
+					}))
+					signDoc, err := authsigning.GetSignBytesAdapter(ctx, encCfg.TxConfig.SignModeHandler(), signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON,
+						authsigning.SignerData{ChainID: "xitcoin-testnet-v2-1", Address: ledgerAddr.String(), PubKey: pubKey}, builder.GetTx())
+					s.Require().NoError(err)
 
-					signed, _, err := kr.SignByAddress(ledgerAddr, msg, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+					signed, _, err := kr.SignByAddress(ledgerAddr, signDoc, signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
 					s.Require().NoError(err, "failed to sign message")
 
-					valid := s.pubKey.VerifySignature(msg, signed)
+					// An EIP-712 signature: 65 bytes with V 27 or 28, verified
+					// against the sign document by the eth_secp256k1 key.
+					s.Require().Len(signed, ethsecp256k1.EIP712SignatureLength)
+					s.Require().Contains([]byte{27, 28}, signed[64])
+					s.Require().NoError(ethsecp256k1.ValidateSignatureEncoding(signed))
+					valid := s.pubKey.VerifySignature(signDoc, signed)
 					s.Require().True(valid, "invalid signature returned")
+					s.Require().False(s.pubKey.VerifySignature(signDoc, signed[:64]), "the signature without V is another encoding")
 				})
 				It("should raise error from ledger sign function to the top", func() {
 					mocks.MSignSECP256K1(s.ledger, signErrMock, mocks.ErrMockedSigning)
@@ -240,3 +282,10 @@ var _ = Describe("Ledger CLI and keyring functionality: ", func() {
 		})
 	})
 })
+
+// keyRecordPubKey returns the public key of a keyring record.
+func keyRecordPubKey(record *keyring.Record) cryptotypes.PubKey {
+	pubKey, err := record.GetPubKey()
+	s.Require().NoError(err)
+	return pubKey
+}

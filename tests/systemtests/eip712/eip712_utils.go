@@ -15,6 +15,7 @@ import (
 	xauthsigning "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 
+	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 	"github.com/xitcoin-xtc/pos-chain/ethereum/eip712"
 	"github.com/xitcoin-xtc/pos-chain/tests/systemtests/clients"
 )
@@ -120,11 +121,17 @@ func signMsgsWithEIP712(
 		return nil, fmt.Errorf("failed to get EIP-712 bytes: %v", err)
 	}
 
-	// Sign the EIP-712 hash
-	signature, err := privKey.Sign(eip712Bytes)
+	// Sign the EIP-712 hash as eth_signTypedData_v4 does: R || S || V with
+	// V 27 or 28.
+	ethPrivKey, ok := privKey.(*ethsecp256k1.PrivKey)
+	if !ok {
+		return nil, fmt.Errorf("expected an eth_secp256k1 private key, got %T", privKey)
+	}
+	signature, err := ethPrivKey.SignRecoverable(eip712Bytes)
 	if err != nil {
 		return nil, fmt.Errorf("failed to sign EIP-712 bytes: %v", err)
 	}
+	signature[64] += ethsecp256k1.EIP712RecoveryOffset
 
 	// Set the signature
 	sigsV2 = signing.SignatureV2{

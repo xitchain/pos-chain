@@ -14,6 +14,8 @@ VALIDATOR_STAKE_ATOMIC = 5_000_000 * ATOMIC_PER_XTC
 # The Xitcoin Testnet 2-of-3 administrative multisig. evmd/config/network.go
 # refuses it as the mainnet authority; it must not appear in a mainnet genesis.
 TESTNET_ADMINISTRATIVE_MULTISIG = "xtc1vza8zsgvrfwmve084ytd8xqdkkm7u9e5csctc2"
+ETH_SECP256K1_PUBKEY = "/cosmos.evm.crypto.v1.ethsecp256k1.PubKey"
+GENTX_SIGN_MODES = {"SIGN_MODE_DIRECT", "SIGN_MODE_LEGACY_AMINO_JSON"}
 EXPECTED_MONIKERS = {
     "Xitcoin Atlas",
     "Xitcoin Borealis",
@@ -71,6 +73,36 @@ def collect_testnet_identities(testnet):
 
 
 CRONOS_MAINNET_CHAIN_ID = "25"
+
+
+def check_gentx_signatures(gentx):
+    """Require the one signature encoding the node accepts for each signer.
+
+    From xitcoin-security-hardening-v2 an eth_secp256k1 signature over the
+    sign bytes (SIGN_MODE_DIRECT or SIGN_MODE_LEGACY_AMINO_JSON) is 64 bytes
+    R || S, and an EIP-712 signature (Ledger) is 65 bytes R || S || V with
+    V 27 or 28. A gentx signed by an older xitcoind (65 bytes, V 0 or 1) is
+    rejected at InitChain, so it must be signed again before launch.
+    """
+    signer_infos = gentx["auth_info"]["signer_infos"]
+    signatures = gentx["signatures"]
+    if len(signatures) != len(signer_infos):
+        fail("each gentx must carry one signature per signer")
+    for signer, encoded in zip(signer_infos, signatures):
+        if signer.get("public_key", {}).get("@type") != ETH_SECP256K1_PUBKEY:
+            fail("gentx signers must use eth_secp256k1 keys")
+        mode = signer.get("mode_info", {}).get("single", {}).get("mode")
+        if mode not in GENTX_SIGN_MODES:
+            fail("gentx signatures must use SIGN_MODE_DIRECT or SIGN_MODE_LEGACY_AMINO_JSON")
+        signature = base64.b64decode(encoded, validate=True)
+        if len(signature) == 64:
+            continue
+        if len(signature) == 65 and signature[64] in (27, 28):
+            continue
+        if len(signature) == 65 and signature[64] in (0, 1):
+            fail("gentx signed by an xitcoind older than xitcoin-security-hardening-v2 "
+                 "(65 bytes, V 0 or 1): sign it again with the release binary")
+        fail(f"gentx signature must be 64 bytes, or 65 bytes with V 27 or 28 (EIP-712), got {len(signature)} bytes")
 
 
 def validate_bridge(bridge, expected_bootstrap):
@@ -226,8 +258,7 @@ def validate(candidate, testnet, expected_bootstrap):
         delegated_total += int(value["amount"])
         for signer in gentx["auth_info"]["signer_infos"]:
             signer_keys.add(signer["public_key"]["key"])
-        for signature in gentx["signatures"]:
-            base64.b64decode(signature, validate=True)
+        check_gentx_signatures(gentx)
 
     if monikers != EXPECTED_MONIKERS:
         fail("initial validator monikers do not match the reviewed set")

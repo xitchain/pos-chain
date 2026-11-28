@@ -11,6 +11,7 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 	utiltx "github.com/xitcoin-xtc/pos-chain/testutil/tx"
 	"github.com/xitcoin-xtc/pos-chain/x/vm/statedb"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
@@ -77,7 +78,11 @@ func newSignedEthTx(
 		return nil, errors.New("unknown transaction type")
 	}
 
-	sig, _, err := krSigner.SignByAddress(addr, ethTx.Hash().Bytes(), signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+	sig, pubKey, err := krSigner.SignByAddress(addr, ethTx.Hash().Bytes(), signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+	if err != nil {
+		return nil, err
+	}
+	sig, err = ethsecp256k1.RecoverableSignature(pubKey, ethTx.Hash().Bytes(), sig)
 	if err != nil {
 		return nil, err
 	}

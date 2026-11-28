@@ -423,6 +423,15 @@ func (s *EvmAnteTestSuite) generateSingleSignature(signMode signing.SignMode, pr
 	}
 
 	sigBytes, _ := privKey.Sign(msg)
+	if signType == "EIP-712" {
+		// An EIP-712 signature carries the recovery ID plus 27, as
+		// eth_signTypedData_v4 returns it.
+		ethPrivKey, ok := privKey.(*ethsecp256k1.PrivKey)
+		s.Require().True(ok)
+		sigBytes, err = ethPrivKey.SignRecoverable(msg)
+		s.Require().NoError(err)
+		sigBytes[64] += ethsecp256k1.EIP712RecoveryOffset
+	}
 	sigData := &signing.SingleSignatureData{
 		SignMode:  signMode,
 		Signature: sigBytes,
