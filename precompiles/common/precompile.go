@@ -2,6 +2,7 @@ package common
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -210,13 +211,29 @@ func CallValue(contract *vm.Contract) *uint256.Int {
 // instead of branching it, so ctx.CacheContext() would not isolate anything:
 // the writes are reverted to a snapshot instead. The gas meter is shared, so
 // the work done is still charged.
+//
+// The events emitted on that context are discarded with the writes. The
+// precompile's BalanceHandler turns the coin_spent and coin_received events
+// emitted during a call into StateDB balance changes, so an event left
+// behind by a query whose bank writes were reverted would move an EVM
+// balance that the bank never moved. The event list is copied, so that
+// events emitted after the query never overwrite the slice that a StateDB
+// journal entry recorded during it.
 func QueryContext(ctx sdk.Context) (sdk.Context, func()) {
 	if snapshotter, ok := ctx.MultiStore().(interface {
 		Snapshot() int
 		RevertToSnapshot(int)
 	}); ok {
 		snapshot := snapshotter.Snapshot()
-		return ctx, func() { snapshotter.RevertToSnapshot(snapshot) }
+		eventManager := ctx.EventManager()
+		if eventManager == nil {
+			return ctx, func() { snapshotter.RevertToSnapshot(snapshot) }
+		}
+		events := slices.Clone(eventManager.Events())
+		return ctx, func() {
+			snapshotter.RevertToSnapshot(snapshot)
+			eventManager.OverrideEvents(events)
+		}
 	}
 	branch, _ := ctx.CacheContext()
 	return branch, func() {}
