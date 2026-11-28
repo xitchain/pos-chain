@@ -13,6 +13,7 @@ import "../../ics20/ICS20I.sol";
 contract PrecompileAttacker {
     uint256 public completed;
     bool public lastDelegationSucceeded;
+    mapping(uint256 => uint256) private scratch;
 
     constructor() payable {}
 
@@ -91,6 +92,25 @@ contract PrecompileAttacker {
             if (!ok) {
                 failures += 1;
             }
+        }
+        completed += 1;
+    }
+
+    /// @dev Earns `slots` storage refunds (each slot written, then cleared,
+    /// in this transaction: 19,900 gas each), then calls `target` with `data`
+    /// `attempts` times and requires every call to succeed. A precompile's
+    /// internal EVM calls must not be paid for by those refunds, and the
+    /// refunds must be refunded once, at the end of the transaction.
+    function refundsThenRepeatCall(uint256 slots, address target, bytes calldata data, uint256 attempts) external {
+        for (uint256 i = 0; i < slots; i++) {
+            scratch[i] = 1;
+        }
+        for (uint256 i = 0; i < slots; i++) {
+            scratch[i] = 0;
+        }
+        for (uint256 i = 0; i < attempts; i++) {
+            (bool ok, ) = target.call(data);
+            require(ok, "call failed");
         }
         completed += 1;
     }

@@ -105,15 +105,20 @@ func (k Keeper) CallEVMWithData(ctx sdk.Context, stateDB *statedb.StateDB, from 
 	// precompile charges the EVM caller what that meter consumed, even when
 	// it fails (cmn.RunNativeAction). An internal call made there, with the
 	// precompile's StateDB (callFromPrecompile) or with a StateDB of its own
-	// (an ERC-20 balanceOf query), that fails is charged the gas it used
-	// before refunds, instead of resetting the meter to its limit, which
-	// would make the precompile call consume all its gas, whereas the EVM
-	// hands the remaining gas of a reverted call back to the caller. Not the
-	// gas after refunds: the refund counter of the precompile's StateDB is
-	// the enclosing transaction's (it holds every refund the transaction
-	// earned before the call), and a failed call earns none, its state
-	// changes being reverted. An exceptional halt (out of gas, invalid
-	// opcode) still consumes all the gas the internal call was given.
+	// (an ERC-20 balanceOf query), is charged the gas it used before refunds:
+	//   - when it fails, instead of resetting the meter to its limit, which
+	//     would make the precompile call consume all its gas, whereas the EVM
+	//     hands the remaining gas of a reverted call back to the caller (an
+	//     exceptional halt, out of gas or an invalid opcode, still uses all
+	//     the gas the internal call was given);
+	//   - when it succeeds, instead of the gas after refunds: the refund
+	//     counter of the precompile's StateDB is the enclosing transaction's,
+	//     so it holds the refunds the transaction earned before the call, and
+	//     internal calls are refunded in full, so those refunds would pay for
+	//     the call and then be refunded again at the end of the transaction.
+	//     The refunds the call earns stay in that counter and are refunded
+	//     once, with the transaction's. A query's own StateDB is discarded
+	//     with its writes, so it earns no refund.
 	// Elsewhere (a Cosmos transaction such as MsgConvertERC20) a failed
 	// internal call consumes the whole gas limit of the transaction.
 	inPrecompile := callFromPrecompile || types.IsPrecompileCall(ctx)
@@ -127,7 +132,11 @@ func (k Keeper) CallEVMWithData(ctx sdk.Context, stateDB *statedb.StateDB, from 
 		return res, errorsmod.Wrap(types.ErrVMExecution, res.VmError)
 	}
 
-	ctx.GasMeter().ConsumeGas(res.GasUsed, "apply evm message")
+	if inPrecompile {
+		ctx.GasMeter().ConsumeGas(res.MaxUsedGas, "apply evm message")
+	} else {
+		ctx.GasMeter().ConsumeGas(res.GasUsed, "apply evm message")
+	}
 
 	return res, nil
 }
