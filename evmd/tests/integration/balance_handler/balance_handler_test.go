@@ -51,6 +51,15 @@ func (s *BalanceHandlerTestSuite) TestRecursivePrecompileCallsWithDebugPrecompil
 	err := evmApp.GetEVMKeeper().EnableStaticPrecompiles(ctx, debugPrec.Address())
 	s.Require().NoError(err)
 
+	// The debug precompile sends EVM calls from its own address, so that
+	// address needs an account (CallEVMWithData reads its sequence). A call
+	// to the precompile does not create one: x/vm does not write an account
+	// that a call only touches and leaves empty (EIP-161).
+	accountKeeper := evmApp.GetAccountKeeper()
+	if accountKeeper.GetAccount(ctx, debugPrec.Address().Bytes()) == nil {
+		accountKeeper.SetAccount(ctx, accountKeeper.NewAccountWithAddress(ctx, debugPrec.Address().Bytes()))
+	}
+
 	a, b, c := evmApp.GetEVMKeeper().GetPrecompileInstance(ctx, debugPrec.Address())
 	s.T().Logf("Precompile instance: %v, %v, %v", a, b, c)
 

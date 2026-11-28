@@ -2,6 +2,7 @@ package common
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
@@ -108,14 +109,22 @@ func (p Precompile) runNativeAction(evm *vm.EVM, contract *vm.Contract, action N
 	}
 
 	bz, err = action(ctx)
-	if err != nil {
-		return bz, err
-	}
 
+	// Charge the native work whether or not the action succeeded. A failed
+	// action makes RunNativeAction revert, and the EVM hands the remaining
+	// gas of a reverted call back to the caller: like any EVM call, the
+	// precompile call keeps the gas it consumed up to the failure. Charging
+	// only on success let a failing call do its Cosmos work (store reads,
+	// keeper logic, query snapshots) for free, as many times per transaction
+	// as the precompile call limit allows.
 	cost := ctx.GasMeter().GasConsumed() - initialGas
 
 	if !contract.UseGas(cost, nil, tracing.GasChangeCallPrecompiledContract) {
 		return nil, vm.ErrOutOfGas
+	}
+
+	if err != nil {
+		return nil, err
 	}
 
 	if balanceHandler != nil {
@@ -202,13 +211,29 @@ func CallValue(contract *vm.Contract) *uint256.Int {
 // instead of branching it, so ctx.CacheContext() would not isolate anything:
 // the writes are reverted to a snapshot instead. The gas meter is shared, so
 // the work done is still charged.
+//
+// The events emitted on that context are discarded with the writes. The
+// precompile's BalanceHandler turns the coin_spent and coin_received events
+// emitted during a call into StateDB balance changes, so an event left
+// behind by a query whose bank writes were reverted would move an EVM
+// balance that the bank never moved. The event list is copied, so that
+// events emitted after the query never overwrite the slice that a StateDB
+// journal entry recorded during it.
 func QueryContext(ctx sdk.Context) (sdk.Context, func()) {
 	if snapshotter, ok := ctx.MultiStore().(interface {
 		Snapshot() int
 		RevertToSnapshot(int)
 	}); ok {
 		snapshot := snapshotter.Snapshot()
-		return ctx, func() { snapshotter.RevertToSnapshot(snapshot) }
+		eventManager := ctx.EventManager()
+		if eventManager == nil {
+			return ctx, func() { snapshotter.RevertToSnapshot(snapshot) }
+		}
+		events := slices.Clone(eventManager.Events())
+		return ctx, func() {
+			snapshotter.RevertToSnapshot(snapshot)
+			eventManager.OverrideEvents(events)
+		}
 	}
 	branch, _ := ctx.CacheContext()
 	return branch, func() {}

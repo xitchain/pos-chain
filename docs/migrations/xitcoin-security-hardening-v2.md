@@ -3,7 +3,8 @@
 Upgrade name: `xitcoin-security-hardening-v2`
 
 This coordinated binary upgrade changes which `x/bridge` transactions are
-valid and what they write, which Cosmos transaction signatures are valid (see
+valid and what they write, how much gas some EVM transactions use and which
+accounts they create, which Cosmos transaction signatures are valid (see
 [Transaction signature encoding](#transaction-signature-encoding)) and the
 result codes of failed bridge transactions (see
 [Bridge error codes](#bridge-error-codes)), so every validator must switch
@@ -138,6 +139,74 @@ every static precompile. Details: `docs/precompile-attack-simulations.md`.
 - A DELEGATECALL to a stateful precompile no longer panics on its missing
   call value: with empty calldata it reverts, and ERC-20 precompile methods
   run read-only.
+- A precompile call that fails keeps the gas that its Cosmos work consumed,
+  like any EVM call that reverts; only the remaining gas goes back to the
+  caller. Before, a failed call was charged its base cost (`RequiredGas`)
+  only, so a contract could make the Cosmos work of a failing call for free
+  up to 20 times per transaction (the precompile call limit). Measured on
+  the attack-simulation chain: a staking `delegate` above the balance on
+  top of an existing delegation costs 67,695 gas instead of 7,880 (59,815 of
+  native work), and a transaction that repeats it 19 times in a loop
+  1,417,285 gas instead of 193,875. Successful calls cost the same as
+  before. The bank and ERC-20 precompiles, WERC20 included, price their
+  calls with flat costs and meter no store gas: their calls cost the same,
+  failed or not, so on xitcoin-testnet-v2-1 (only WERC20 active) no call
+  changes cost.
+- The query (view) methods also discard the events emitted on their
+  reverted context. No query emits balance events today; a future one would
+  otherwise have its `coin_spent` and `coin_received` events turned into EVM
+  balance changes for coins that the bank never moved.
+
+## EVM account changes (EIP-161)
+
+Every EVM call touches its target: a STATICCALL adds a zero balance to it,
+and a call to a precompile creates its state object. Before this release
+the StateDB wrote such an object as a new, empty auth account (with an
+account number) even when it held nothing. A contract could create one
+account per touched address for the gas of a cold account access (2,600 gas,
+about 3,100 with the call), state growth about ten times cheaper than an
+account creation on Ethereum, which deletes touched empty accounts at the
+end of each transaction (EIP-161). Measured: a transaction that STATICCALLs
+53 fresh addresses created 53 accounts.
+
+From this upgrade an account is not written if it did not exist before the
+transaction, is still empty when the transaction commits (nonce 0, zero
+balance, no code) and has no storage. Gas is unchanged: the touch costs what
+it did, it only no longer creates an account.
+
+- An account that existed before the transaction is never deleted, even if
+  it is empty in the EVM sense (it may hold other denominations or a public
+  key), and neither is an account that something else created during the
+  transaction (a precompile sending coins to it, for example).
+- Receiving funds, contract creation (CREATE and CREATE2, which set the
+  nonce to 1), an EIP-7702 authorization (which raises the nonce) and a
+  storage write still create the account. An address that was touched while
+  empty and later receives funds gets its account then; a CREATE2 deployment
+  to such an address keeps its account and funds.
+- Account numbers are derived from the block height, the app hash, the
+  transaction index and the address (`authtypes.GenerateID`), not from a
+  counter, so an account that is not written takes no number and changes no
+  other account's number.
+- Accounts that touches created before the upgrade stay; nothing is deleted.
+
+### Notes for wallets and dapps
+
+- Gas estimates of transactions that make failing precompile calls (a
+  contract that catches a failed delegation and carries on, for example)
+  rise by the Cosmos work of each failed call: estimate the gas again with
+  `eth_estimateGas` rather than reusing a limit measured before the upgrade.
+  A transaction whose gas limit was tuned to the old cost can now run out of
+  gas inside the precompile call. Transactions that only make successful
+  precompile calls are not affected.
+- A precompile call that fails returns the remaining gas, not all of it: a
+  caller that passes a fixed gas stipend to a precompile and retries on
+  failure spends that stipend's consumed part on every attempt.
+- An address that a transaction only touches (a STATICCALL, a zero-value
+  call to a precompile, a zero-balance SELFDESTRUCT beneficiary) no longer
+  gets a Cosmos account: `x/auth` queries for it return "not found", as
+  they do for any unused address. Fund an address to create its account.
+  EVM queries (`eth_getBalance`, `eth_getTransactionCount`, `eth_getCode`)
+  answer as before: zero, zero and empty.
 
 ## Transaction signature encoding
 
@@ -271,7 +340,7 @@ validators. The four `xitcoin-testnet-v2-1` validators self-delegate exactly
 exactly equal to their self-delegation: any downtime slash (1% of the
 validator's stake on the testnet, 50,000 XTC of a 5,000,000 XTC
 self-delegation) would jail the validator and leave it unable to unjail until
-it self-delegates the slashed amount again. Checklist step 2 is therefore
+it self-delegates the slashed amount again. Checklist step 3 is therefore
 required. (A double-sign slash tombstones the validator, which no margin
 changes.)
 
@@ -295,6 +364,18 @@ Found by the validator admission attack simulations
   spelling and its canonical form. Such an entry never matches again from this
   release, so its removal changes no admission decision; the authority
   approves the operator again (any spelling) if it meant to.
+- A revocation made before the upgrade with a non-canonical spelling deleted
+  nothing, and the handler cannot detect it: the canonical approval it was
+  meant to remove is stored like any other approval. Checklist step 2 finds
+  and repeats such revocations before the upgrade.
+- A genesis must spell every approved operator canonically (lower-case
+  bech32), in `approved_validators` and in the gentxs. Before, the
+  duplicate check compared spellings, so a genesis could list one operator
+  twice under two spellings (counting twice against
+  `max_approved_validators`, storing one approval), and a gentx's operator
+  was matched by its exact spelling. A non-canonical spelling is now
+  rejected with the canonical form in the error. Genesis files exported
+  after the upgrade are canonical (the handler removed the other entries).
 - A `MsgCreateValidator` whose `value` has no amount is rejected by the
   admission ante handler. Before, the comparison with the minimum panicked
   for an approved operator: the transaction failed either way, but a block
@@ -317,7 +398,22 @@ Found by the validator admission attack simulations
    handler never rewrites a stored route: if it fails the new validation it
    emits `xitcoin_bridge_route_config_invalid` and the route stays unusable
    (no mint, burn or update) until a later upgrade repairs it.
-2. Required, before the upgrade height: each validator operator tops up its
+2. Required, before scheduling the upgrade: the admission authority
+   compares the on-chain approvals with the set of operators it intends to
+   have approved. For every operator it ever approved or revoked, query
+   `xitcoind query validator-admission validator <xtcvaloper…>` with the
+   lower-case spelling (the pre-upgrade binary looks up the exact spelling
+   given) and confirm the answer matches the intended set; also list the
+   authority's revocations
+   (`xitcoind query txs --query "message.action='/cosmos.evm.validatoradmission.v1.MsgRevokeValidator'"`)
+   and look for a `validator_address` spelled in upper case. A revocation
+   spelled that way jailed the validator but deleted nothing before this
+   upgrade, so the operator is still approved (and may already have
+   unjailed). The upgrade handler cannot detect it: re-issue the revocation
+   with the lower-case spelling (the pre-upgrade binary then deletes the
+   stored approval, and jails the validator again if it has unjailed since),
+   and query again until no operator outside the intended set is approved.
+3. Required, before the upgrade height: each validator operator tops up its
    self-delegation with a margin above the 5,000,000 XTC minimum, by
    delegating from the operator account to its own validator, for example
    `xitcoind tx staking delegate <xtcvaloper…> 110000000000000000000000axtc --from <operator key>`.
@@ -331,21 +427,21 @@ Found by the validator admission attack simulations
    (`xitcoind query staking validator`) and its operator self-delegation and
    confirm that it is above 5,000,000 XTC. A validator whose self-delegation
    is below the minimum at the upgrade height is not migrated.
-3. Before the upgrade height: deploy the bridge relayer release that signs
+4. Before the upgrade height: deploy the bridge relayer release that signs
    Xitcoin transactions with 64-byte signatures, and have operators, the
    faucet and the administrative multisig members sign with the new
    `xitcoind` binary (its signatures are valid before and after the upgrade).
    Discard any transaction signed with an older binary and not yet broadcast
    (see [Transaction signature encoding](#transaction-signature-encoding)).
-4. Upgrade every validator binary at the agreed height.
-5. After the upgrade, check the upgrade block events and confirm that every
+5. Upgrade every validator binary at the agreed height.
+6. After the upgrade, check the upgrade block events and confirm that every
    validator reports `min_self_delegation = 5000000000000000000000000` and a
    self-delegation above it.
-6. After the upgrade, confirm that the bridge queries answer, for example
+7. After the upgrade, confirm that the bridge queries answer, for example
    `curl <api>/xitcoin/bridge/v1/routes/0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9`
    or `xitcoind query bridge route-config 0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9`,
    and report `signer_set_version` `1`.
-7. After the upgrade, look for `xitcoin_validator_approval_removed` events in
+8. After the upgrade, look for `xitcoin_validator_approval_removed` events in
    the upgrade block. The admission authority approves again any operator it
    meant to approve (the testnet approvals are expected to be canonical, in
    which case there is none).

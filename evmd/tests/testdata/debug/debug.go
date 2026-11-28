@@ -79,10 +79,10 @@ func (p Precompile) Call0(ctx sdk.Context, stateDB vm.StateDB, contract *vm.Cont
 	// reversions will panic.
 	rsp, err := p.evmKeeper.CallEVMWithData(ctx, stateDBExp, p.Address(), &caller, data, true, true, nil)
 
-	fmt.Println("callback response:", rsp.Ret, err)
 	if err != nil {
 		return nil, err
 	}
+	fmt.Println("callback response:", rsp.Ret)
 	return nil, nil
 }
 

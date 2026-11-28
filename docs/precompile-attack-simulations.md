@@ -28,7 +28,7 @@ state, with the context an EVM transaction has after the ante handler.
 | no panic | a precompile reverts or fails, it never panics (a panic aborts the whole transaction and cannot be caught) |
 | base cost | the call consumes at least `RequiredGas(input)`; with less gas it fails with out-of-gas |
 | failed call | a failed or reverted call leaves every persistent KV store byte-identical, Cosmos and EVM state alike |
-| read-only call | STATICCALL, DELEGATECALL and CALLCODE (run read-only by the EVM) leave every store byte-identical |
+| read-only call | STATICCALL, DELEGATECALL and CALLCODE (run read-only by the EVM) leave every store byte-identical, although the precompile has no account (the touch of its address is not written, EIP-161) |
 | view method | a view method called without value leaves every store byte-identical, whatever the call kind |
 | value | value sent to a method that is not payable never stays with the precompile |
 | determinism | the same input gives the same output, gas, error and state |
@@ -39,7 +39,8 @@ state, with the context an EVM transaction has after the ante handler.
 ## Contract attacks
 
 The contracts are in `precompiles/testutil/contracts` (`PrecompileAttacker`,
-`StakingSelfDestructor`, `StakingSelfDestructorFactory`, `GasBurningERC20`);
+`StakingSelfDestructor`, `StakingSelfDestructorFactory`, `GasBurningERC20`,
+`AccountToucher`);
 each attack runs through signed transactions included in committed blocks,
 and checks that the EVM and the bank agree on balances, that the supply
 equals the sum of balances, and that the staking pools hold exactly the
@@ -53,6 +54,18 @@ tokens they back.
 | `TestSelfDestructWithStakingPositionsFails` | GHSA-c6xv-pppp-rjw6: a CREATE2 contract that delegates or unbonds and self-destructs in the same transaction is refused; no staking claim outlives its account |
 | `TestViewCallsDoNotChangeCosmosState` | a transaction made of view calls (gov tally, distribution rewards), and a direct tally call, deletes no vote and increments no validator period |
 | `TestInternalCallGasIsCappedAndCharged` | GHSA-p8x8-4gg6-prcc: a registered token whose `transfer` burns gas and then makes the StateDB commit fail: the gas is charged, and the internal call never gets more gas than the transaction has |
+| `TestFailingPrecompileCallLoopIsChargedPerCall` | a contract repeats a failing delegation (above its balance, on top of an existing delegation) 1, 10 and 19 times: each failed call is charged the native gas it consumed, so the transaction gas grows linearly, by about 73,000 gas per call |
+| `TestFailingPrecompileCallsSimulateAsDelivered` | failing undelegations and failing queries in a loop: simulating the transaction reports exactly the gas that its execution in a block uses |
+| `TestTouchedEmptyAccountsAreNotWritten` | `AccountToucher` STATICCALLs 50 fresh addresses and three precompiles: no account is created (EIP-161); a transaction that touches addresses and funds a recipient creates only the recipient's account; an existing empty account is kept; a CREATE2 address touched while empty, then funded, then deployed keeps its account number and funds |
+
+The direct-call tests check the same properties without a contract:
+`TestPrecompileCallKeepsTheGasItConsumed` (the gas charged equals the gas
+the native action consumed, on success and on failure, including reads on a
+query context), `TestFailingPrecompileCallsAreCharged` (failing staking,
+distribution and gov calls are charged their native gas; the flat-priced
+ERC-20 precompiles, WERC20 included, cost `RequiredGas`, failed or not) and
+`TestQueryContextDiscardsEvents` (a query that moved coins leaves no
+`coin_spent` or `coin_received` event behind, so no EVM balance moves).
 
 ## Findings fixed with these simulations
 
@@ -62,8 +75,11 @@ tokens they back.
 | ICS-02 `updateClient` with an empty client message panicked | rejected with `ErrInvalidHeader` |
 | value sent to a non-payable WERC20 method stayed at the WERC20 address | rejected with `ErrCannotReceiveFunds` |
 | a DELEGATECALL with empty calldata to any stateful precompile, and any DELEGATECALL to an ERC-20 precompile, panicked on the nil call value | `cmn.CallValue` treats it as zero |
+| a failed precompile call was not charged the native gas it consumed (a failing staking delegation: 59,815 gas of work, 7,880 charged), so a contract could repeat it up to 20 times per transaction at about an eighth of its cost | `RunNativeAction` charges the consumed gas before reverting |
+| an account that an EVM call only touched was written as a new, empty auth account (53 touched addresses: 53 accounts, about 3,100 gas each) | the StateDB does not write an account that it created and that stays empty, without storage (EIP-161) |
+| `cmn.QueryContext` reverted the writes of a query but kept its events, which the `BalanceHandler` turns into EVM balance changes | the events are restored with the writes |
 
-All four change transaction outcomes and ship with the
+All of these change transaction outcomes or gas and ship with the
 `xitcoin-security-hardening-v2` upgrade.
 
 ## Running locally

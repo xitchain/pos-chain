@@ -272,16 +272,11 @@ func sharedCalldataHarness(tb testing.TB) *calldataHarness {
 		if err := c.app.BankKeeper.SendCoinsFromModuleToAccount(h.base, minttypes.ModuleName, c.users[1].acc, voucher); err != nil {
 			tb.Fatal(err)
 		}
-		// Every target gets an (empty) account. x/vm persists an account
-		// that an EVM call merely touches (STATICCALL always touches its
-		// target) as an empty account, without EIP-161 cleanup. That is an
-		// x/vm StateDB behavior for any address, not a write by the
-		// precompile, so it is kept out of the read-only properties.
-		for _, target := range allTargets {
-			if h.app.AccountKeeper.GetAccount(h.base, target.address.Bytes()) == nil {
-				h.app.AccountKeeper.SetAccount(h.base, h.app.AccountKeeper.NewAccountWithAddress(h.base, target.address.Bytes()))
-			}
-		}
+		// The targets are not given an account. An EVM call touches its
+		// target (a STATICCALL always does), and x/vm does not write an
+		// account that is only touched and stays empty (EIP-161), so a
+		// read-only or failed call to a precompile without an account
+		// leaves every store unchanged too.
 		h.baseDigest = stateDigest(h.base.WithGasMeter(storetypes.NewInfiniteGasMeter()), h.keys)
 
 		for _, user := range c.users {
