@@ -34,6 +34,11 @@ jobs:
       - name: Verify canonical release state
         run: python3 scripts/verify-xitcoin-release-state.py
 
+      - name: Run script unit tests
+        # Standard-library unittest, no dependencies: the mainnet genesis
+        # verifier must keep rejecting gentxs that the node would refuse.
+        run: python3 -m unittest discover -s scripts -p 'test_verify_*.py' -v
+
       - name: Verify immutable GitHub Actions
         run: bash scripts/verify-actions-pinned.sh
 
