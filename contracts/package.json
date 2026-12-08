@@ -4,10 +4,10 @@
   "description": "A collection of smart contracts used in the development of the Cosmos EVM blockchain.",
   "devDependencies": {
     "@openzeppelin/contracts": "^4.9.6",
-    "hardhat": "3.22.0",
-    "@nomicfoundation/hardhat-ethers": "4.2.2",
+    "hardhat": "3.24.0",
+    "@nomicfoundation/hardhat-ethers": "4.2.3",
     "@nomicfoundation/hardhat-ethers-chai-matchers": "3.0.13",
-    "@nomicfoundation/hardhat-mocha": "4.0.1",
+    "@nomicfoundation/hardhat-mocha": "4.0.2",
     "chai": "6.3.0",
     "ethers": "6.17.0",
     "mocha": "12.0.3",
