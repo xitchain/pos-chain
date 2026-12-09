@@ -16,6 +16,13 @@ VALIDATOR_STAKE_ATOMIC = 5_000_000 * ATOMIC_PER_XTC
 TESTNET_ADMINISTRATIVE_MULTISIG = "xtc1vza8zsgvrfwmve084ytd8xqdkkm7u9e5csctc2"
 ETH_SECP256K1_PUBKEY = "/cosmos.evm.crypto.v1.ethsecp256k1.PubKey"
 GENTX_SIGN_MODES = {"SIGN_MODE_DIRECT", "SIGN_MODE_LEGACY_AMINO_JSON"}
+# Post-quantum validator consensus keys: ML-DSA-65 (FIPS 204) only, from
+# genesis. CometBFT key type name and Cosmos SDK protobuf type of the key.
+MLDSA65_KEY_TYPE = "ml_dsa_65"
+MLDSA65_PUBKEY = "/cosmos.crypto.mldsa65.PubKey"
+MLDSA65_PUBKEY_SIZE = 1952
+# x/staking key_rotation_fee (evmd.KeyRotationFeeXTC).
+KEY_ROTATION_FEE_ATOMIC = 100 * 10**18
 EXPECTED_MONIKERS = {
     "Xitcoin Atlas",
     "Xitcoin Borealis",
@@ -48,6 +55,29 @@ def parse_xtc(value):
             "amount must be positive with no more than 18 decimals"
         )
     return int(atomic)
+
+
+def check_post_quantum_consensus(candidate):
+    """Validators must use ML-DSA-65 consensus keys, and only those."""
+    pub_key_types = require(
+        candidate, "consensus", "params", "validator", "pub_key_types"
+    )
+    if pub_key_types != [MLDSA65_KEY_TYPE]:
+        fail("consensus.params.validator.pub_key_types must be exactly [\"ml_dsa_65\"]")
+    for gentx in require(candidate, "app_state", "genutil", "gen_txs"):
+        for message in gentx["body"]["messages"]:
+            pubkey = message.get("pubkey", {})
+            if pubkey.get("@type") != MLDSA65_PUBKEY:
+                fail("every genesis validator must use an ML-DSA-65 consensus key")
+            try:
+                key = base64.b64decode(pubkey.get("key", ""), validate=True)
+            except ValueError:
+                fail("genesis validator consensus key is not valid base64")
+            if len(key) != MLDSA65_PUBKEY_SIZE:
+                fail("genesis validator ML-DSA-65 consensus key must be 1952 bytes")
+    fee = require(candidate, "app_state", "staking", "params", "key_rotation_fee")
+    if fee != {"denom": "axtc", "amount": str(KEY_ROTATION_FEE_ATOMIC)}:
+        fail("staking key_rotation_fee must be 100 XTC in axtc")
 
 
 def load_json(path):
@@ -158,6 +188,8 @@ def validate(candidate, testnet, expected_bootstrap):
         fail("testnet identity remains in candidate genesis")
     if TESTNET_ADMINISTRATIVE_MULTISIG in serialized:
         fail("candidate genesis contains the testnet administrative multisig")
+
+    check_post_quantum_consensus(candidate)
 
     app = require(candidate, "app_state")
     validate_bridge(require(app, "bridge"), expected_bootstrap)

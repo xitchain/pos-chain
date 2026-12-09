@@ -35,6 +35,17 @@ XTC is the native asset on both the Cosmos and EVM interfaces. The EVM interface
 
 The public name is **Xitcoin Testnet**. The technical Cosmos chain ID `xitcoin-testnet-v2-1` identifies the active genesis. The retired `xitcoin-testnet-1` files remain available only for historical verification.
 
+## Post-quantum security
+
+Xitcoin mainnet is prepared for post-quantum signatures where the software
+stack supports them today (Cosmos SDK v0.55, CometBFT v0.40):
+
+- **Validators** sign blocks with **ML-DSA-65** keys (NIST FIPS 204) from
+  genesis; the mainnet genesis accepts no other validator key type. See
+  [validator consensus keys](docs/validator-consensus-keys.md).
+
+The active testnet still uses classic (ed25519) validator keys.
+
 ## Participation model
 
 The canonical testnet aligns staking and validator-admission capacity at 258 positions:
@@ -99,6 +110,7 @@ are listed in [SECURITY.md](SECURITY.md).
 - [Transaction signatures](docs/transaction-signatures.md)
 - [Bridge acceptance tests](docs/bridge-testnet-acceptance.md)
 - [Validator admission](docs/validator-admission.md)
+- [Validator consensus keys (ML-DSA-65)](docs/validator-consensus-keys.md)
 - [Development](docs/development.md)
 - [Go forks](docs/forks.md)
 - [Security policy](SECURITY.md)

@@ -7,6 +7,9 @@ MONIKER="localtestnet"
 # The keyring test does not require private key to steal tokens from you
 KEYRING="test"
 KEYALGO="eth_secp256k1"
+# Validator consensus key: ML-DSA-65 (post-quantum, FIPS 204) by default, as on
+# Xitcoin mainnet. Set CONSENSUS_KEY_ALGO=ed25519 for the classic key.
+CONSENSUS_KEY_ALGO="${CONSENSUS_KEY_ALGO:-ml_dsa_65}"
 
 LOGLEVEL="info"
 # Set dedicated home directory for the evmd instance
@@ -226,7 +229,9 @@ if [[ $overwrite == "y" || $overwrite == "Y" ]]; then
 
   # Node identity is generated locally; the validator transaction uses the
   # separately derived local-only account above.
-  evmd init "$MONIKER" -o --chain-id "$CHAINID" --home "$CHAINDIR"
+  # --consensus-key-algo also sets consensus.params.validator.pub_key_types
+  # to this single key type.
+  evmd init "$MONIKER" -o --chain-id "$CHAINID" --consensus-key-algo "$CONSENSUS_KEY_ALGO" --home "$CHAINDIR"
   import_local_test_key "$VAL_KEY"
 
   # ---------- Genesis customizations ----------
@@ -248,6 +253,7 @@ if [[ $overwrite == "y" || $overwrite == "Y" ]]; then
   jq '.app_state.erc20.token_pairs=[{contract_owner:1,erc20_address:"0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE",denom:"atest",enabled:true}]' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 
   jq '.consensus.params.block.max_gas="10000000"' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
+  jq --arg algo "$CONSENSUS_KEY_ALGO" '.consensus.params.validator.pub_key_types=[$algo]' "$GENESIS" >"$TMP_GENESIS" && mv "$TMP_GENESIS" "$GENESIS"
 
   # Change proposal periods
   sed -i.bak 's/"max_deposit_period": "172800s"/"max_deposit_period": "30s"/g' "$GENESIS"

@@ -135,7 +135,7 @@ interface StakingI {
     /// @param commissionRates The initial commissionRates
     /// @param minSelfDelegation The validator's self declared minimum self delegation
     /// @param validatorAddress The validator address
-    /// @param pubkey The consensus public key of the validator
+    /// @param pubkey The base64 consensus public key of the validator: ML-DSA-65 (1952 bytes) or ed25519 (32 bytes), as the chain allows
     /// @param value The amount of the coin to be self delegated to the validator
     /// @return success Whether or not the create validator was successful
     function createValidator(
