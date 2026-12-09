@@ -34,6 +34,8 @@
 
 ### FEATURES
 
+- ML-DSA-65 signature verification precompile at `0x0000000000000000000000000000000000000900` (FIPS 204, empty context; 13 500 gas + 8 gas per 32-byte word of message; EIP-8051 style), Solidity library `MLDSA65.sol` and example wallet `MLDSA65Wallet.sol`. Activated in new genesis files and by the `xitcoin-sdk-v0.55` upgrade.
+
 - Accept ML-DSA-65 (`/cosmos.crypto.mldsa65.PubKey`) signatures on Cosmos transactions: ante gas of `max(21000, sig_verify_cost_mldsa65)` per signature, `ml_dsa_65` in the keyring and CLI (`keys add --key-type ml_dsa_65`). See `docs/post-quantum-accounts.md`.
 
 - IBC closed at mainnet launch (ML-DSA-65 consensus keys are not yet supported by IBC light clients): `scripts/verify-xitcoin-mainnet-genesis.py` requires no IBC client, connection or channel, `allowed_clients = []`, ICS-20 disabled and the ICS-20/ICS-02 precompiles inactive. See `docs/ibc-launch-policy.md`.

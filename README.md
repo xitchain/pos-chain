@@ -47,6 +47,11 @@ stack supports them today (Cosmos SDK v0.55, CometBFT v0.40):
   (`keys add --key-type ml_dsa_65`) to sign Cosmos transactions. Ethereum
   (`0x…`) accounts and EVM transactions still use secp256k1 (ECDSA). See
   [post-quantum accounts](docs/post-quantum-accounts.md).
+- **Smart contracts** can verify ML-DSA-65 signatures through a precompile at
+  `0x0000000000000000000000000000000000000900`, for example to build a wallet
+  contract controlled by a post-quantum key. The transaction that calls such a
+  contract is still sent by a secp256k1 account. See the
+  [ML-DSA-65 precompile](precompiles/mldsa65/README.md).
 
 IBC light clients cannot verify ML-DSA-signed blocks yet, so **IBC is closed
 at mainnet launch** and opens when upstream IBC supports ML-DSA headers; see

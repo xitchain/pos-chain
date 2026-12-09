@@ -6,9 +6,9 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
-
 	transferkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/keeper"
 	channelkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/keeper"
+
 	ibcutils "github.com/xitcoin-xtc/pos-chain/ibc"
 	bankprecompile "github.com/xitcoin-xtc/pos-chain/precompiles/bank"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/bech32"
@@ -17,6 +17,7 @@ import (
 	govprecompile "github.com/xitcoin-xtc/pos-chain/precompiles/gov"
 	ics02precompile "github.com/xitcoin-xtc/pos-chain/precompiles/ics02"
 	ics20precompile "github.com/xitcoin-xtc/pos-chain/precompiles/ics20"
+	"github.com/xitcoin-xtc/pos-chain/precompiles/mldsa65"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/p256"
 	slashingprecompile "github.com/xitcoin-xtc/pos-chain/precompiles/slashing"
 	stakingprecompile "github.com/xitcoin-xtc/pos-chain/precompiles/staking"
@@ -44,6 +45,12 @@ func (s StaticPrecompiles) WithPraguePrecompiles() StaticPrecompiles {
 func (s StaticPrecompiles) WithP256Precompile() StaticPrecompiles {
 	p256Precompile := &p256.Precompile{}
 	s[p256Precompile.Address()] = p256Precompile
+	return s
+}
+
+func (s StaticPrecompiles) WithMLDSA65Precompile() StaticPrecompiles {
+	mldsa65Precompile := &mldsa65.Precompile{}
+	s[mldsa65Precompile.Address()] = mldsa65Precompile
 	return s
 }
 

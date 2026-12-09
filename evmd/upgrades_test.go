@@ -2,6 +2,7 @@ package evmd
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -301,4 +302,16 @@ func TestSDKv055UpgradeSetsTheKeyRotationFee(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, params.BondDenom, params.KeyRotationFee.Denom)
 	require.Equal(t, "100000000000000000000", params.KeyRotationFee.Amount.String())
+}
+
+func TestSDKv055UpgradeActivatesTheMLDSA65Precompile(t *testing.T) {
+	app, ctx, _ := upgradeTestApp(t)
+	evmParams := app.EVMKeeper.GetParams(ctx)
+	evmParams.ActiveStaticPrecompiles = slices.DeleteFunc(slices.Clone(evmParams.ActiveStaticPrecompiles), func(a string) bool {
+		return a == evmtypes.MLDSA65PrecompileAddress
+	})
+	require.NoError(t, app.EVMKeeper.SetParams(ctx, evmParams))
+
+	require.NoError(t, app.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: SDKv055UpgradeName, Height: ctx.BlockHeight()}))
+	require.Contains(t, app.EVMKeeper.GetParams(ctx).ActiveStaticPrecompiles, evmtypes.MLDSA65PrecompileAddress)
 }
