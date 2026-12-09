@@ -6,6 +6,7 @@ import (
 	transferkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/keeper"
 	ibckeeper "github.com/lfdt-ibc/ibc-go/v11/modules/core/keeper"
 	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
+
 	erc20keeper "github.com/xitcoin-xtc/pos-chain/x/erc20/keeper"
 	feemarketkeeper "github.com/xitcoin-xtc/pos-chain/x/feemarket/keeper"
 	"github.com/xitcoin-xtc/pos-chain/x/ibc/callbacks/keeper"
@@ -198,6 +199,9 @@ type (
 		IBCKeeperProvider
 	}
 	P256PrecompileApp interface {
+		TestApp
+	}
+	MLDSA65PrecompileApp interface {
 		TestApp
 	}
 	SlashingPrecompileApp interface {

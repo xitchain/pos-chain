@@ -2,9 +2,13 @@ package evmd
 
 import (
 	"context"
+	"slices"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
 	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
+	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
 
 	sdkmath "cosmossdk.io/math"
 
@@ -73,7 +77,9 @@ const SecurityHardeningV2UpgradeName = "xitcoin-security-hardening-v2"
 // 5 to 6, which adds key_rotation_fee) and then sets the consensus key rotation
 // fee to KeyRotationFeeXTC in the bond denom. The chain never mounted the
 // params or protocolpool stores, so it adds or removes no store. It does not
-// change consensus_params.validator.pub_key_types.
+// change consensus_params.validator.pub_key_types. It also activates the
+// stateless ML-DSA-65 signature verification precompile
+// (evmtypes.MLDSA65PrecompileAddress).
 const SDKv055UpgradeName = "xitcoin-sdk-v0.55"
 
 // KeyRotationFeeXTC is the x/staking key_rotation_fee, in whole XTC, set by the
@@ -87,7 +93,8 @@ func keyRotationFee() sdkmath.Int {
 	return sdkmath.NewInt(KeyRotationFeeXTC).Mul(sdkmath.NewIntWithDecimal(1, 18))
 }
 
-// sdkV055Handler runs the SDK v0.55 migrations and sets the rotation fee.
+// sdkV055Handler runs the SDK v0.55 migrations, sets the rotation fee and
+// activates the ML-DSA-65 verification precompile.
 func (app EVMD) sdkV055Handler(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
 	versions, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
 	if err != nil {
@@ -100,6 +107,13 @@ func (app EVMD) sdkV055Handler(ctx context.Context, _ upgradetypes.Plan, fromVM 
 	params.KeyRotationFee = sdk.NewCoin(params.BondDenom, keyRotationFee())
 	if err := app.StakingKeeper.SetParams(ctx, params); err != nil {
 		return nil, err
+	}
+	// Activate the stateless ML-DSA-65 signature verification precompile.
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if !slices.Contains(app.EVMKeeper.GetParams(sdkCtx).ActiveStaticPrecompiles, evmtypes.MLDSA65PrecompileAddress) {
+		if err := app.EVMKeeper.EnableStaticPrecompiles(sdkCtx, common.HexToAddress(evmtypes.MLDSA65PrecompileAddress)); err != nil {
+			return nil, err
+		}
 	}
 	return versions, nil
 }

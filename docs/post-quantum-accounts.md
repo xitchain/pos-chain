@@ -11,7 +11,8 @@ What it is not:
   (`MsgEthereumTx`, MetaMask, JSON-RPC) are still signed with secp256k1 by
   externally owned `0x…` accounts. The EVM has no ML-DSA externally owned
   accounts; a contract can verify ML-DSA-65 signatures itself through the
-  ML-DSA-65 verification precompile when it is available.
+  [ML-DSA-65 verification precompile](../precompiles/mldsa65/README.md) at
+  `0x0000000000000000000000000000000000000900`.
 - Existing `eth_secp256k1` accounts are not converted. Funds move to a
   post-quantum account by an ordinary transfer to its `xtc1…` address.
 
