@@ -23,7 +23,8 @@ var (
 	// SupportedAlgorithms defines the list of signing algorithms used on Cosmos EVM:
 	//  - eth_secp256k1 (Ethereum)
 	//  - secp256k1 (CometBFT)
-	SupportedAlgorithms = keyring.SigningAlgoList{EthSecp256k1, hd.Secp256k1}
+	//  - ml_dsa_65 (NIST FIPS 204, post-quantum), Cosmos transactions only
+	SupportedAlgorithms = keyring.SigningAlgoList{EthSecp256k1, hd.Secp256k1, hd.MlDsa65}
 	// SupportedAlgorithmsLedger defines the list of signing algorithms used on Cosmos EVM for the Ledger device:
 	//  - eth_secp256k1 (Ethereum)
 	//  - secp256k1 (CometBFT)
@@ -31,7 +32,7 @@ var (
 )
 
 // EthSecp256k1Option defines a function keys options for the ethereum Secp256k1 curve.
-// It supports eth_secp256k1 and secp256k1 keys for accounts.
+// It supports eth_secp256k1, secp256k1 and ml_dsa_65 keys for accounts.
 func EthSecp256k1Option() keyring.Option {
 	return func(options *keyring.Options) {
 		options.SupportedAlgos = SupportedAlgorithms
