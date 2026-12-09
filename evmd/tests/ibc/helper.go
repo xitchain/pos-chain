@@ -5,10 +5,12 @@ import (
 	"math/big"
 	"testing"
 
-	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
+
+	abci "github.com/cometbft/cometbft/abci/types"
 
 	"github.com/xitcoin-xtc/pos-chain"
 	"github.com/xitcoin-xtc/pos-chain/contracts"
@@ -17,7 +19,6 @@ import (
 	erc20types "github.com/xitcoin-xtc/pos-chain/x/erc20/types"
 	"github.com/xitcoin-xtc/pos-chain/x/vm/statedb"
 	"github.com/xitcoin-xtc/pos-chain/x/vm/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
 
 	errorsmod "cosmossdk.io/errors"
 

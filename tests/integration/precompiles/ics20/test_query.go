@@ -5,11 +5,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	"github.com/xitcoin-xtc/pos-chain"
 	cmn "github.com/xitcoin-xtc/pos-chain/precompiles/common"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/ics20"
 	precompiletestutil "github.com/xitcoin-xtc/pos-chain/precompiles/testutil"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"

@@ -4,14 +4,16 @@ import (
 	"encoding/json"
 	"os"
 
-	dbm "github.com/cosmos/cosmos-db"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
+
 	"github.com/xitcoin-xtc/pos-chain"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	evmconfig "github.com/xitcoin-xtc/pos-chain/evmd/config"
 	srvflags "github.com/xitcoin-xtc/pos-chain/server/flags"
 	"github.com/xitcoin-xtc/pos-chain/testutil/constants"
 	feemarkettypes "github.com/xitcoin-xtc/pos-chain/x/feemarket/types"
+
+	dbm "github.com/cosmos/cosmos-db"
 
 	"cosmossdk.io/log/v2"
 
@@ -108,6 +110,7 @@ func SetupEvmd() (ibctesting.TestingApp, map[string]json.RawMessage) {
 	genesisState[feemarkettypes.ModuleName] = app.AppCodec().MustMarshalJSON(fmGen)
 	stakingGen := stakingtypes.DefaultGenesisState()
 	stakingGen.Params.BondDenom = constants.ExampleAttoDenom
+	stakingGen.Params.KeyRotationFee.Denom = constants.ExampleAttoDenom
 	genesisState[stakingtypes.ModuleName] = app.AppCodec().MustMarshalJSON(stakingGen)
 	mintGen := minttypes.DefaultGenesisState()
 	mintGen.Params.MintDenom = constants.ExampleAttoDenom

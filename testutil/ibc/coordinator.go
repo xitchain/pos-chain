@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
 	"github.com/xitcoin-xtc/pos-chain/x/vm/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
 )
 
 var (

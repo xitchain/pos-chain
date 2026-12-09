@@ -18,7 +18,6 @@ import (
 	"github.com/cometbft/cometbft/types"
 	tmtime "github.com/cometbft/cometbft/types/time"
 
-	dbm "github.com/cosmos/cosmos-db"
 	cosmosevmhd "github.com/xitcoin-xtc/pos-chain/crypto/hd"
 	cosmosevmkeyring "github.com/xitcoin-xtc/pos-chain/crypto/keyring"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
@@ -27,6 +26,8 @@ import (
 	cosmosevmserverconfig "github.com/xitcoin-xtc/pos-chain/server/config"
 	evmnetwork "github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
+
+	dbm "github.com/cosmos/cosmos-db"
 
 	"cosmossdk.io/log/v2"
 	"cosmossdk.io/math"
@@ -650,8 +651,14 @@ func collectGenFiles(
 
 		genFile := nodeConfig.GenesisFile()
 
-		// overwrite each validator's genesis file to have a canonical genesis time
-		if err := genutil.ExportGenesisFileWithTime(genFile, chainID, nil, appState, genTime); err != nil {
+		// overwrite each validator's genesis file to have a canonical genesis
+		// time, preserving the consensus params it was bootstrapped with
+		appGenesis.GenesisTime = genTime
+		appGenesis.AppState = appState
+		if appGenesis.Consensus != nil {
+			appGenesis.Consensus.Validators = nil
+		}
+		if err := genutil.ExportGenesisFile(appGenesis, genFile); err != nil {
 			return err
 		}
 	}

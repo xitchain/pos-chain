@@ -5,18 +5,19 @@ import (
 	"fmt"
 	"testing"
 
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
 	"github.com/stretchr/testify/require"
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmttypes "github.com/cometbft/cometbft/types"
 
-	dbm "github.com/cosmos/cosmos-db"
 	"github.com/xitcoin-xtc/pos-chain/evmd/config"
 	testconstants "github.com/xitcoin-xtc/pos-chain/testutil/constants"
 	"github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
 	feemarkettypes "github.com/xitcoin-xtc/pos-chain/x/feemarket/types"
 	"github.com/xitcoin-xtc/pos-chain/x/vm/types"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
+
+	dbm "github.com/cosmos/cosmos-db"
 
 	"cosmossdk.io/log/v2"
 	"cosmossdk.io/math"

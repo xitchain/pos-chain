@@ -185,7 +185,7 @@ func (s *TestSuite) TestSign() {
 
 			responseBz, err := s.backend.Sign(tc.fromAddr, tc.inputBz)
 			if tc.expPass {
-				signature, pubKey, err := s.backend.ClientCtx.Keyring.SignByAddress(sdk.AccAddress(from.Bytes()), tc.inputBz, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+				signature, pubKey, err := s.backend.ClientCtx.Keyring.SignByAddress(sdk.AccAddress(from.Bytes()), tc.inputBz, signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
 				s.Require().NoError(err)
 				signature, err = ethsecp256k1.RecoverableSignature(pubKey, ethsecp256k1.SigningDigest(tc.inputBz), signature)
 				s.Require().NoError(err)
@@ -237,7 +237,7 @@ func (s *TestSuite) TestSignTypedData() {
 
 			if tc.expPass {
 				sigHash, _, _ := apitypes.TypedDataAndHash(tc.inputTypedData)
-				signature, pubKey, err := s.backend.ClientCtx.Keyring.SignByAddress(sdk.AccAddress(from.Bytes()), sigHash, signingtypes.SignMode_SIGN_MODE_TEXTUAL)
+				signature, pubKey, err := s.backend.ClientCtx.Keyring.SignByAddress(sdk.AccAddress(from.Bytes()), sigHash, signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
 				s.Require().NoError(err)
 				signature, err = ethsecp256k1.RecoverableSignature(pubKey, sigHash, signature)
 				s.Require().NoError(err)

@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
+	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
+	channeltypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/types"
+	channeltypesv2 "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/v2/types"
 	testifysuite "github.com/stretchr/testify/suite"
 
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
-	channeltypesv2 "github.com/cosmos/ibc-go/v11/modules/core/04-channel/v2/types"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
 	evmibctesting "github.com/xitcoin-xtc/pos-chain/testutil/ibc"
@@ -290,7 +290,7 @@ func (suite *TransferTestSuiteV2) TestOnRecvPacket() {
 				types.PortID, suite.pathBToA.EndpointB.ClientID,
 				originalCoin, suite.chainB.SenderAccount.GetAddress().String(),
 				suite.evmChainA.SenderAccount.GetAddress().String(), clienttypes.Height{},
-				timeoutTimestamp, "", types.EncodingProtobuf,
+				timeoutTimestamp, "", types.EncodingProtobuf, false,
 			)
 			_, err := suite.chainB.SendMsgs(msg)
 			suite.Require().NoError(err) // message committed
@@ -392,7 +392,7 @@ func (suite *TransferTestSuiteV2) TestOnAckPacket() {
 				types.PortID, suite.pathAToB.EndpointA.ClientID,
 				originalCoin, suite.evmChainA.SenderAccount.GetAddress().String(),
 				suite.chainB.SenderAccount.GetAddress().String(), clienttypes.Height{},
-				timeoutTimestamp, "", types.EncodingProtobuf,
+				timeoutTimestamp, "", types.EncodingProtobuf, false,
 			)
 			_, err := suite.evmChainA.SendMsgs(msg)
 			suite.Require().NoError(err) // message committed
@@ -499,7 +499,7 @@ func (suite *TransferTestSuiteV2) TestOnTimeoutPacket() {
 				types.PortID, suite.pathAToB.EndpointA.ClientID,
 				originalCoin, suite.evmChainA.SenderAccount.GetAddress().String(),
 				suite.chainB.SenderAccount.GetAddress().String(), clienttypes.Height{},
-				timeoutTimestamp, "", types.EncodingProtobuf,
+				timeoutTimestamp, "", types.EncodingProtobuf, false,
 			)
 			_, err := suite.evmChainA.SendMsgs(msg)
 			suite.Require().NoError(err) // message committed

@@ -1,7 +1,7 @@
 # EVM Callbacks
 
 The EVM Callbacks module implements the EVM contractKeeper interface that will interact
-with ibc-go's [callbacks middleware](http://github.com/cosmos/ibc-go/blob/main/modules/apps/callbacks/README.md).
+with ibc-go's [callbacks middleware](https://github.com/lfdt-ibc/ibc-go/blob/main/modules/apps/callbacks/README.md).
 EVM Callbacks are implemented specifically for the ICS-20 transfer application.
 
 The `onRecvPacket` callback is implemented in order to provide a destination-side EVM contract with custom calldata

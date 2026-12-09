@@ -9,6 +9,18 @@ import (
 	goruntime "runtime"
 
 	"github.com/ethereum/go-ethereum/common"
+	ibccallbacks "github.com/lfdt-ibc/ibc-go/v11/modules/apps/callbacks"
+	transfer "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer"
+	transferkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/keeper"
+	ibctransfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
+	transferv2 "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/v2"
+	ibc "github.com/lfdt-ibc/ibc-go/v11/modules/core"
+	porttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/05-port/types"
+	ibcapi "github.com/lfdt-ibc/ibc-go/v11/modules/core/api"
+	ibcexported "github.com/lfdt-ibc/ibc-go/v11/modules/core/exported"
+	ibckeeper "github.com/lfdt-ibc/ibc-go/v11/modules/core/keeper"
+	ibctm "github.com/lfdt-ibc/ibc-go/v11/modules/light-clients/07-tendermint"
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
 	"github.com/spf13/cast"
 
 	// Force-load the tracer engines to trigger registration due to Go-Ethereum v1.10.15 changes
@@ -18,20 +30,6 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
 
-	dbm "github.com/cosmos/cosmos-db"
-	"github.com/cosmos/gogoproto/proto"
-	ibccallbacks "github.com/cosmos/ibc-go/v11/modules/apps/callbacks"
-	transfer "github.com/cosmos/ibc-go/v11/modules/apps/transfer"
-	transferkeeper "github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
-	ibctransfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	transferv2 "github.com/cosmos/ibc-go/v11/modules/apps/transfer/v2"
-	ibc "github.com/cosmos/ibc-go/v11/modules/core"
-	porttypes "github.com/cosmos/ibc-go/v11/modules/core/05-port/types"
-	ibcapi "github.com/cosmos/ibc-go/v11/modules/core/api"
-	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibckeeper "github.com/cosmos/ibc-go/v11/modules/core/keeper"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
 	evmante "github.com/xitcoin-xtc/pos-chain/ante"
 	antetypes "github.com/xitcoin-xtc/pos-chain/ante/types"
 	evmencoding "github.com/xitcoin-xtc/pos-chain/encoding"
@@ -42,6 +40,9 @@ import (
 	cosmosevmserver "github.com/xitcoin-xtc/pos-chain/server"
 	srvflags "github.com/xitcoin-xtc/pos-chain/server/flags"
 	"github.com/xitcoin-xtc/pos-chain/utils"
+	bridge "github.com/xitcoin-xtc/pos-chain/x/bridge"
+	bridgekeeper "github.com/xitcoin-xtc/pos-chain/x/bridge/keeper"
+	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 	"github.com/xitcoin-xtc/pos-chain/x/erc20"
 	erc20keeper "github.com/xitcoin-xtc/pos-chain/x/erc20/keeper"
 	erc20types "github.com/xitcoin-xtc/pos-chain/x/erc20/types"
@@ -50,10 +51,19 @@ import (
 	feemarketkeeper "github.com/xitcoin-xtc/pos-chain/x/feemarket/keeper"
 	feemarkettypes "github.com/xitcoin-xtc/pos-chain/x/feemarket/types"
 	ibccallbackskeeper "github.com/xitcoin-xtc/pos-chain/x/ibc/callbacks/keeper"
+	validatoradmission "github.com/xitcoin-xtc/pos-chain/x/validatoradmission"
+	validatoradmissionkeeper "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/keeper"
+	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
+	validatorincentives "github.com/xitcoin-xtc/pos-chain/x/validatorincentives"
+	validatorincentiveskeeper "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/keeper"
+	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
 	"github.com/xitcoin-xtc/pos-chain/x/vm"
 	evmkeeper "github.com/xitcoin-xtc/pos-chain/x/vm/keeper"
 	vmrunner "github.com/xitcoin-xtc/pos-chain/x/vm/runner"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
+
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/gogoproto/proto"
 
 	autocliv1 "cosmossdk.io/api/cosmos/autocli/v1"
 	reflectionv1 "cosmossdk.io/api/cosmos/reflection/v1"
@@ -89,7 +99,6 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/auth/posthandler"
 	authsims "github.com/cosmos/cosmos-sdk/x/auth/simulation"
 	authtx "github.com/cosmos/cosmos-sdk/x/auth/tx"
-	txmodule "github.com/cosmos/cosmos-sdk/x/auth/tx/config"
 	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	"github.com/cosmos/cosmos-sdk/x/auth/vesting"
 	vestingtypes "github.com/cosmos/cosmos-sdk/x/auth/vesting/types"
@@ -126,19 +135,9 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/staking"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
-
 	"github.com/cosmos/cosmos-sdk/x/upgrade"
 	upgradekeeper "github.com/cosmos/cosmos-sdk/x/upgrade/keeper"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
-	bridge "github.com/xitcoin-xtc/pos-chain/x/bridge"
-	bridgekeeper "github.com/xitcoin-xtc/pos-chain/x/bridge/keeper"
-	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
-	validatoradmission "github.com/xitcoin-xtc/pos-chain/x/validatoradmission"
-	validatoradmissionkeeper "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/keeper"
-	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
-	validatorincentives "github.com/xitcoin-xtc/pos-chain/x/validatorincentives"
-	validatorincentiveskeeper "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/keeper"
-	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
 )
 
 func init() {
@@ -344,11 +343,11 @@ func NewExampleApp(
 	)
 	app.BankKeeper = app.BankKeeper.WithObjStoreKey(oKeys[banktypes.ObjectStoreKey])
 
-	// optional: enable sign mode textual by overwriting the default tx config (after setting the bank keeper)
-	enabledSignModes := append(authtx.DefaultSignModes, signingtypes.SignMode_SIGN_MODE_TEXTUAL) //nolint:gocritic
+	// SDK v0.55 removed SIGN_MODE_TEXTUAL; the default sign modes plus amino
+	// JSON (used by EIP-712 and Ledger) remain enabled.
+	enabledSignModes := append(authtx.DefaultSignModes, signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON) //nolint:gocritic
 	txConfigOpts := authtx.ConfigOptions{
-		EnabledSignModes:           enabledSignModes,
-		TextualCoinMetadataQueryFn: txmodule.NewBankKeeperCoinMetadataQueryFn(app.BankKeeper),
+		EnabledSignModes: enabledSignModes,
 	}
 	txConfig, err := authtx.NewTxConfigWithOptions(
 		appCodec,
@@ -578,18 +577,18 @@ func NewExampleApp(
 	)
 
 	/*
-		Create Transfer Stack
+				Create Transfer Stack
 
-		transfer stack contains (from bottom to top):
-			- IBC Callbacks Middleware (with EVM ContractKeeper)
-			- ERC-20 Middleware
-			- IBC Transfer
+				transfer stack contains (from bottom to top):
+					- IBC Callbacks Middleware (with EVM ContractKeeper)
+					- ERC-20 Middleware
+					- IBC Transfer
 
-		SendPacket, since it is originating from the application to core IBC:
-             transferKeeper.SendPacket ->  erc20.SendPacket -> callbacks.SendPacket -> channel.SendPacket
+				SendPacket, since it is originating from the application to core IBC:
+		             transferKeeper.SendPacket ->  erc20.SendPacket -> callbacks.SendPacket -> channel.SendPacket
 
-		RecvPacket, message that originates from core IBC and goes down to app, the flow is the other way
-			channel.RecvPacket -> callbacks.OnRecvPacket -> erc20.OnRecvPacket -> transfer.OnRecvPacket
+				RecvPacket, message that originates from core IBC and goes down to app, the flow is the other way
+					channel.RecvPacket -> callbacks.OnRecvPacket -> erc20.OnRecvPacket -> transfer.OnRecvPacket
 	*/
 
 	// create IBC module from top to bottom of stack
@@ -640,14 +639,14 @@ func NewExampleApp(
 			app.AccountKeeper, app.StakingKeeper,
 			app, app.txConfig,
 		),
-		auth.NewAppModule(appCodec, app.AccountKeeper, authsims.RandomGenesisAccounts, nil),
-		bank.NewAppModule(appCodec, app.BankKeeper, app.AccountKeeper, nil),
+		auth.NewAppModule(appCodec, app.AccountKeeper, authsims.RandomGenesisAccounts),
+		bank.NewAppModule(appCodec, app.BankKeeper, app.AccountKeeper),
 		feegrantmodule.NewAppModule(appCodec, app.AccountKeeper, app.BankKeeper, app.FeeGrantKeeper, app.interfaceRegistry),
-		gov.NewAppModule(appCodec, &app.GovKeeper, app.AccountKeeper, app.BankKeeper, nil),
-		mint.NewAppModule(appCodec, app.MintKeeper, app.AccountKeeper, nil, nil),
-		slashing.NewAppModule(appCodec, app.SlashingKeeper, app.AccountKeeper, app.BankKeeper, app.StakingKeeper, nil, app.interfaceRegistry),
-		distr.NewAppModule(appCodec, app.DistrKeeper, app.AccountKeeper, app.BankKeeper, app.StakingKeeper, nil),
-		staking.NewAppModule(appCodec, app.StakingKeeper, app.AccountKeeper, app.BankKeeper, nil),
+		gov.NewAppModule(appCodec, &app.GovKeeper, app.AccountKeeper, app.BankKeeper),
+		mint.NewAppModule(appCodec, app.MintKeeper, app.AccountKeeper, nil),
+		slashing.NewAppModule(appCodec, app.SlashingKeeper, app.AccountKeeper, app.BankKeeper, app.StakingKeeper, app.interfaceRegistry),
+		distr.NewAppModule(appCodec, app.DistrKeeper, app.AccountKeeper, app.BankKeeper, app.StakingKeeper),
+		staking.NewAppModule(appCodec, app.StakingKeeper, app.AccountKeeper, app.BankKeeper),
 		validatoradmission.NewAppModule(app.ValidatorAdmissionKeeper, app.StakingKeeper),
 		validatorincentives.NewAppModule(
 			app.ValidatorIncentivesKeeper,
@@ -795,7 +794,7 @@ func NewExampleApp(
 	// NOTE: this is not required apps that don't use the simulator for fuzz testing
 	// transactions
 	overrideModules := map[string]module.AppModuleSimulation{
-		authtypes.ModuleName: auth.NewAppModule(app.appCodec, app.AccountKeeper, authsims.RandomGenesisAccounts, nil),
+		authtypes.ModuleName: auth.NewAppModule(app.appCodec, app.AccountKeeper, authsims.RandomGenesisAccounts),
 	}
 	app.sm = module.NewSimulationManagerFromAppModules(app.ModuleManager.Modules, overrideModules)
 

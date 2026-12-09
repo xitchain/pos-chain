@@ -32,12 +32,14 @@ func TestUpgradeNamesAreStableAndUnique(t *testing.T) {
 		BridgeInitialRouteUpgradeName,
 		SecurityHardeningUpgradeName,
 		SecurityHardeningV2UpgradeName,
+		SDKv055UpgradeName,
 	}
 
 	require.Equal(t, "xitcoin-validator-incentives-daily-v2", ValidatorIncentivesDailyV2UpgradeName)
 	require.Equal(t, "xitcoin-bridge-initial-route-v1", BridgeInitialRouteUpgradeName)
 	require.Equal(t, "xitcoin-security-hardening-v1", SecurityHardeningUpgradeName)
 	require.Equal(t, "xitcoin-security-hardening-v2", SecurityHardeningV2UpgradeName)
+	require.Equal(t, "xitcoin-sdk-v0.55", SDKv055UpgradeName)
 
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {
@@ -288,4 +290,15 @@ func TestSecurityHardeningV2RemovesNonCanonicalValidatorApprovals(t *testing.T) 
 
 	// Idempotent.
 	require.Empty(t, RemoveNonCanonicalValidatorApprovals(ctx, app.ValidatorAdmissionKeeper))
+}
+
+func TestSDKv055UpgradeSetsTheKeyRotationFee(t *testing.T) {
+	app, ctx, _ := upgradeTestApp(t)
+	require.True(t, app.UpgradeKeeper.HasHandler(SDKv055UpgradeName))
+	require.NoError(t, app.UpgradeKeeper.ApplyUpgrade(ctx, upgradetypes.Plan{Name: SDKv055UpgradeName, Height: ctx.BlockHeight()}))
+
+	params, err := app.StakingKeeper.GetParams(ctx)
+	require.NoError(t, err)
+	require.Equal(t, params.BondDenom, params.KeyRotationFee.Denom)
+	require.Equal(t, "100000000000000000000", params.KeyRotationFee.Amount.String())
 }
