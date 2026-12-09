@@ -11,11 +11,11 @@ require (
 	github.com/creachadair/tomledit v0.0.29
 	github.com/ethereum/go-ethereum v1.17.2
 	github.com/holiman/uint256 v1.3.2
-	github.com/onsi/ginkgo/v2 v2.34.0
+	github.com/onsi/ginkgo/v2 v2.35.0
 	github.com/onsi/gomega v1.44.0
 	github.com/stretchr/testify v1.12.1
 	github.com/test-go/testify v1.1.4
-	github.com/tidwall/gjson v1.20.6
+	github.com/tidwall/gjson v1.20.7
 	github.com/tidwall/sjson v1.2.11
 	github.com/xitcoin-xtc/pos-chain v0.5.0-rc.0
 )
