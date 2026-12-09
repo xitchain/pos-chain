@@ -9,8 +9,8 @@ import (
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 	corevm "github.com/ethereum/go-ethereum/core/vm"
+	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	cosmosevmutils "github.com/xitcoin-xtc/pos-chain/utils"
 	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 	erc20types "github.com/xitcoin-xtc/pos-chain/x/erc20/types"
@@ -67,6 +67,8 @@ var maccPerms = map[string][]string{
 	stakingtypes.BondedPoolName:    {authtypes.Burner, authtypes.Staking},
 	stakingtypes.NotBondedPoolName: {authtypes.Burner, authtypes.Staking},
 	govtypes.ModuleName:            {authtypes.Burner},
+	// SDK v0.55: consensus key rotation fees are paid to this account and burned.
+	stakingtypes.KeyRotationFeePoolName: {authtypes.Burner},
 
 	// Cosmos EVM modules
 	vmtypes.ModuleName:                  {authtypes.Minter, authtypes.Burner},

@@ -7,8 +7,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 
-	transferkeeper "github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
-	channelkeeper "github.com/cosmos/ibc-go/v11/modules/core/04-channel/keeper"
+	transferkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/keeper"
+	channelkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/keeper"
 	ibcutils "github.com/xitcoin-xtc/pos-chain/ibc"
 	bankprecompile "github.com/xitcoin-xtc/pos-chain/precompiles/bank"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/bech32"

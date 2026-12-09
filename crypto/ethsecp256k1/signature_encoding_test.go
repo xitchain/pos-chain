@@ -4,9 +4,9 @@ import (
 	"math/big"
 	"testing"
 
+	gogoproto "github.com/cosmos/gogoproto/proto"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/xitcoin-xtc/pos-chain/ethereum/eip712"
 
@@ -63,7 +63,8 @@ func acceptedVs(pubKey *PubKey, msg, sig []byte) []int {
 func directSignDoc(t *testing.T) []byte {
 	t.Helper()
 	registry, err := codectypes.NewInterfaceRegistryWithOptions(codectypes.InterfaceRegistryOptions{
-		ProtoFiles: protoregistry.GlobalFiles,
+		// Gogoproto and pulsar descriptors, as the application uses.
+		ProtoFiles: gogoproto.HybridResolver,
 		SigningOptions: txsigning.Options{
 			AddressCodec:          address.NewBech32Codec(sdk.Bech32PrefixAccAddr),
 			ValidatorAddressCodec: address.NewBech32Codec(sdk.Bech32PrefixValAddr),

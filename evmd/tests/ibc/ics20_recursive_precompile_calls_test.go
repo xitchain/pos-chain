@@ -12,6 +12,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/suite"
 
+	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
+	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
 	"github.com/xitcoin-xtc/pos-chain/contracts"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
@@ -22,8 +24,6 @@ import (
 	erc20types "github.com/xitcoin-xtc/pos-chain/x/erc20/types"
 	"github.com/xitcoin-xtc/pos-chain/x/vm/statedb"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
 
 	sdkmath "cosmossdk.io/math"
 

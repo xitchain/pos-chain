@@ -26,9 +26,9 @@ import (
 	callbacktypes "github.com/xitcoin-xtc/pos-chain/x/ibc/callbacks/types"
 	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
 
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	channeltypes "github.com/cosmos/ibc-go/v11/modules/core/04-channel/types"
+	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
+	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
+	channeltypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/types"
 
 	sdkmath "cosmossdk.io/math"
 

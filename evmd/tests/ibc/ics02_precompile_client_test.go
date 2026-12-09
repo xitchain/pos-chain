@@ -10,17 +10,17 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 
+	"github.com/cosmos/gogoproto/proto"
+	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
+	commitmenttypesv2 "github.com/lfdt-ibc/ibc-go/v11/modules/core/23-commitment/types/v2"
+	ibchost "github.com/lfdt-ibc/ibc-go/v11/modules/core/24-host"
+	ibcexported "github.com/lfdt-ibc/ibc-go/v11/modules/core/exported"
+	ibctm "github.com/lfdt-ibc/ibc-go/v11/modules/light-clients/07-tendermint"
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/ics02"
 	evmibctesting "github.com/xitcoin-xtc/pos-chain/testutil/ibc"
-	"github.com/cosmos/gogoproto/proto"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
-	commitmenttypesv2 "github.com/cosmos/ibc-go/v11/modules/core/23-commitment/types/v2"
-	ibchost "github.com/cosmos/ibc-go/v11/modules/core/24-host"
-	ibcexported "github.com/cosmos/ibc-go/v11/modules/core/exported"
-	ibctm "github.com/cosmos/ibc-go/v11/modules/light-clients/07-tendermint"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
 )
 
 type ICS02ClientTestSuite struct {

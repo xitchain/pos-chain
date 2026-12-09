@@ -5,8 +5,8 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 
+	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
 	cmn "github.com/xitcoin-xtc/pos-chain/precompiles/common"
-	clienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
 )
 
 // height is a struct used to parse the ProofHeight parameter used as input

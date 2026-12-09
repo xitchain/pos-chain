@@ -7,10 +7,10 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/vm"
 
+	transferkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/keeper"
+	"github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/erc20"
 	"github.com/xitcoin-xtc/pos-chain/testutil"
-	transferkeeper "github.com/cosmos/ibc-go/v11/modules/apps/transfer/keeper"
-	"github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 
 	sdkmath "cosmossdk.io/math"
 

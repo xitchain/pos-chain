@@ -5,10 +5,10 @@ import (
 
 	"github.com/stretchr/testify/suite"
 
+	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
 	"github.com/xitcoin-xtc/pos-chain"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/ics20"
 	evmibctesting "github.com/xitcoin-xtc/pos-chain/testutil/ibc"
-	ibctesting "github.com/cosmos/ibc-go/v11/testing"
 )
 
 type PrecompileTestSuite struct {

@@ -4,6 +4,8 @@
 
 ### DEPENDENCIES
 
+- Bump Cosmos SDK to `v0.55.2` (Xitcoin fork, armor patch re-applied), CometBFT to `v0.40.1` and IBC-Go to `v11.2.1-rc.2`, whose module path is now `github.com/lfdt-ibc/ibc-go/v11`. Port of [cosmos/evm\#1362](https://github.com/cosmos/evm/pull/1362): legacy-subspace arguments and `SIGN_MODE_TEXTUAL` removed, mempool `InsertOption`/`PooledTx`, staking `key_rotation_fee_pool` module account, `AfterValidatorConsKeyUpdated` hook. New upgrade handler `xitcoin-sdk-v0.55` (module migrations, `key_rotation_fee` = 100 XTC).
+
 - [\#1232](https://github.com/cosmos/evm/pull/1232) Bump `ibc-go` to `v11.1.0`.
 
 ### API-BREAKING

@@ -10,6 +10,8 @@ import (
 	"github.com/holiman/uint256"
 	"github.com/stretchr/testify/require"
 
+	ibctypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
+	ibcclienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
 	"github.com/xitcoin-xtc/pos-chain"
 	"github.com/xitcoin-xtc/pos-chain/crypto/ethsecp256k1"
 	"github.com/xitcoin-xtc/pos-chain/ethereum/eip712"
@@ -18,8 +20,6 @@ import (
 	"github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
 	utiltx "github.com/xitcoin-xtc/pos-chain/testutil/tx"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
-	ibctypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
-	ibcclienttypes "github.com/cosmos/ibc-go/v11/modules/core/02-client/types"
 
 	sdkmath "cosmossdk.io/math"
 

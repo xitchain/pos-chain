@@ -3,11 +3,11 @@ package erc20
 import (
 	"github.com/stretchr/testify/suite"
 
+	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	"github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
 	utiltx "github.com/xitcoin-xtc/pos-chain/testutil/tx"
 	"github.com/xitcoin-xtc/pos-chain/x/erc20"
 	"github.com/xitcoin-xtc/pos-chain/x/erc20/types"
-	transfertypes "github.com/cosmos/ibc-go/v11/modules/apps/transfer/types"
 
 	"cosmossdk.io/math"
 )

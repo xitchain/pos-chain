@@ -145,7 +145,7 @@ func TestMempool_FinalizeRemovalNeverFailsTheTransaction(t *testing.T) {
 	}))
 	require.NoError(t, mp.GetTxPool().Sync())
 	for nonce := uint64(0); nonce < 2; nonce++ {
-		require.NoError(t, mp.Insert(ctx, createMsgEthereumTx(t, txConfig, account.key, nonce, big.NewInt(1e8))))
+		require.NoError(t, mp.Insert(ctx, createMsgEthereumTx(t, txConfig, account.key, nonce, big.NewInt(1e8)), sdkmempool.InsertOption{}))
 	}
 	require.NoError(t, mp.GetTxPool().Sync())
 	legacyPool := mp.GetTxPool().Subpools[0].(*legacypool.LegacyPool)

@@ -1,7 +1,7 @@
 package ante
 
 import (
-	ibcante "github.com/cosmos/ibc-go/v11/modules/core/ante"
+	ibcante "github.com/lfdt-ibc/ibc-go/v11/modules/core/ante"
 	cosmosante "github.com/xitcoin-xtc/pos-chain/ante/cosmos"
 	evmante "github.com/xitcoin-xtc/pos-chain/ante/evm"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"

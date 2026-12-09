@@ -3,6 +3,8 @@ package evmd
 import (
 	"context"
 
+	sdkmath "cosmossdk.io/math"
+
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
@@ -64,6 +66,43 @@ const SecurityHardeningUpgradeName = "xitcoin-security-hardening-v1"
 // mempool (its removal during FinalizeBlock cannot fail a transaction). It
 // adds or removes no store.
 const SecurityHardeningV2UpgradeName = "xitcoin-security-hardening-v2"
+
+// SDKv055UpgradeName is the coordinated binary upgrade from Cosmos SDK v0.54
+// / CometBFT v0.39 to Cosmos SDK v0.55 / CometBFT v0.40. It runs the SDK
+// module migrations (x/auth 6 to 7, which adds SigVerifyCostMlDsa65; x/staking
+// 5 to 6, which adds key_rotation_fee) and then sets the consensus key rotation
+// fee to KeyRotationFeeXTC in the bond denom. The chain never mounted the
+// params or protocolpool stores, so it adds or removes no store. It does not
+// change consensus_params.validator.pub_key_types.
+const SDKv055UpgradeName = "xitcoin-sdk-v0.55"
+
+// KeyRotationFeeXTC is the x/staking key_rotation_fee, in whole XTC, set by the
+// SDK v0.55 upgrade and expected in a new genesis. The SDK default (10^6 base
+// units) is 10^-12 XTC on an 18-decimal denom and would not deter repeated
+// rotations.
+const KeyRotationFeeXTC = 100
+
+// keyRotationFee returns KeyRotationFeeXTC in base units (18 decimals).
+func keyRotationFee() sdkmath.Int {
+	return sdkmath.NewInt(KeyRotationFeeXTC).Mul(sdkmath.NewIntWithDecimal(1, 18))
+}
+
+// sdkV055Handler runs the SDK v0.55 migrations and sets the rotation fee.
+func (app EVMD) sdkV055Handler(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
+	versions, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
+	if err != nil {
+		return nil, err
+	}
+	params, err := app.StakingKeeper.GetParams(ctx)
+	if err != nil {
+		return nil, err
+	}
+	params.KeyRotationFee = sdk.NewCoin(params.BondDenom, keyRotationFee())
+	if err := app.StakingKeeper.SetParams(ctx, params); err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
 
 func (app EVMD) RegisterUpgradeHandlers() {
 	app.UpgradeKeeper.SetUpgradeHandler(
@@ -131,6 +170,8 @@ func (app EVMD) RegisterUpgradeHandlers() {
 	)
 
 	app.UpgradeKeeper.SetUpgradeHandler(SecurityHardeningV2UpgradeName, app.securityHardeningV2Handler)
+
+	app.UpgradeKeeper.SetUpgradeHandler(SDKv055UpgradeName, app.sdkV055Handler)
 
 	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
 	if err != nil {
