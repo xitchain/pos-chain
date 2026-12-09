@@ -98,3 +98,67 @@ class PostQuantumConsensusTest(unittest.TestCase):
     def test_key_rotation_fee(self):
         self.rejected(pq_genesis(fee={"denom": "axtc", "amount": "1000000"}), "key_rotation_fee")
         self.rejected(pq_genesis(fee={"denom": "stake", "amount": str(100 * 10**18)}), "key_rotation_fee")
+
+
+def closed_ibc_genesis():
+    return {"app_state": {
+        "ibc": {
+            "client_genesis": {"clients": [], "clients_consensus": [], "clients_metadata": [],
+                               "params": {"allowed_clients": []}, "create_localhost": False,
+                               "next_client_sequence": "0"},
+            "connection_genesis": {"connections": [], "client_connection_paths": []},
+            "channel_genesis": {"channels": [], "acknowledgements": [], "commitments": [],
+                                "receipts": [], "send_sequences": []},
+            "client_v2_genesis": {"counterparty_infos": []},
+            "channel_v2_genesis": {"acknowledgements": [], "commitments": [], "receipts": [],
+                                   "async_packets": [], "send_sequences": []},
+        },
+        "transfer": {"port_id": "transfer", "denoms": [], "total_escrowed": [],
+                     "params": {"send_enabled": False, "receive_enabled": False}},
+        "evm": {"params": {"active_static_precompiles": [
+            "0x0000000000000000000000000000000000000100",
+            "0x0000000000000000000000000000000000000804",
+        ]}},
+    }}
+
+
+class IBCClosedTest(unittest.TestCase):
+    def rejected(self, genesis, message):
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.check_ibc_closed(genesis)
+        self.assertIn(message, str(raised.exception))
+
+    def test_closed(self):
+        VERIFY.check_ibc_closed(closed_ibc_genesis())
+
+    def test_allowed_clients(self):
+        for allowed in (["*"], ["07-tendermint"]):
+            genesis = closed_ibc_genesis()
+            genesis["app_state"]["ibc"]["client_genesis"]["params"]["allowed_clients"] = allowed
+            self.rejected(genesis, "allowed_clients")
+
+    def test_no_client_connection_or_channel(self):
+        genesis = closed_ibc_genesis()
+        genesis["app_state"]["ibc"]["client_genesis"]["clients"] = [{"client_id": "07-tendermint-0"}]
+        self.rejected(genesis, "client_genesis.clients")
+        genesis = closed_ibc_genesis()
+        genesis["app_state"]["ibc"]["connection_genesis"]["connections"] = [{"id": "connection-0"}]
+        self.rejected(genesis, "connections")
+        genesis = closed_ibc_genesis()
+        genesis["app_state"]["ibc"]["channel_genesis"]["channels"] = [{"channel_id": "channel-0"}]
+        self.rejected(genesis, "channel_genesis.channels")
+        genesis = closed_ibc_genesis()
+        genesis["app_state"]["ibc"]["client_v2_genesis"]["counterparty_infos"] = [{"client_id": "x"}]
+        self.rejected(genesis, "counterparties")
+
+    def test_transfer_disabled(self):
+        genesis = closed_ibc_genesis()
+        genesis["app_state"]["transfer"]["params"]["receive_enabled"] = True
+        self.rejected(genesis, "ICS-20")
+
+    def test_ibc_precompiles_inactive(self):
+        for address in ("0x0000000000000000000000000000000000000802",
+                        "0x0000000000000000000000000000000000000807"):
+            genesis = closed_ibc_genesis()
+            genesis["app_state"]["evm"]["params"]["active_static_precompiles"].append(address)
+            self.rejected(genesis, "precompiles must be inactive")

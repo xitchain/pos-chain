@@ -44,6 +44,10 @@ stack supports them today (Cosmos SDK v0.55, CometBFT v0.40):
   genesis; the mainnet genesis accepts no other validator key type. See
   [validator consensus keys](docs/validator-consensus-keys.md).
 
+IBC light clients cannot verify ML-DSA-signed blocks yet, so **IBC is closed
+at mainnet launch** and opens when upstream IBC supports ML-DSA headers; see
+[IBC launch policy](docs/ibc-launch-policy.md).
+
 The active testnet still uses classic (ed25519) validator keys.
 
 ## Participation model
@@ -111,6 +115,7 @@ are listed in [SECURITY.md](SECURITY.md).
 - [Bridge acceptance tests](docs/bridge-testnet-acceptance.md)
 - [Validator admission](docs/validator-admission.md)
 - [Validator consensus keys (ML-DSA-65)](docs/validator-consensus-keys.md)
+- [IBC launch policy](docs/ibc-launch-policy.md)
 - [Development](docs/development.md)
 - [Go forks](docs/forks.md)
 - [Security policy](SECURITY.md)

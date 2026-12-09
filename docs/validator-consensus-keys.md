@@ -138,7 +138,7 @@ ML-DSA-65 is an operator decision with two options:
 ML-DSA-65 consensus keys are not yet supported by IBC light clients (Hermes
 cannot relay headers signed with ML-DSA, and the IBC Eureka Solidity light
 client cannot verify them). Xitcoin therefore opens no IBC connection at
-launch; see the post-quantum section of the [README](../README.md).
+launch; see the [IBC launch policy](ibc-launch-policy.md).
 
 ## Measurements
 
