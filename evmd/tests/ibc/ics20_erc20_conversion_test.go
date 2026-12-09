@@ -7,10 +7,10 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/stretchr/testify/suite"
-
 	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
+	"github.com/stretchr/testify/suite"
+
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
 	"github.com/xitcoin-xtc/pos-chain/precompiles/ics20"

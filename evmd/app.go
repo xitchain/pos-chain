@@ -9,17 +9,6 @@ import (
 	goruntime "runtime"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/spf13/cast"
-
-	// Force-load the tracer engines to trigger registration due to Go-Ethereum v1.10.15 changes
-	_ "github.com/ethereum/go-ethereum/eth/tracers/js"
-	_ "github.com/ethereum/go-ethereum/eth/tracers/native"
-
-	abci "github.com/cometbft/cometbft/abci/types"
-	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
-
-	dbm "github.com/cosmos/cosmos-db"
-	"github.com/cosmos/gogoproto/proto"
 	ibccallbacks "github.com/lfdt-ibc/ibc-go/v11/modules/apps/callbacks"
 	transfer "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer"
 	transferkeeper "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/keeper"
@@ -32,6 +21,15 @@ import (
 	ibckeeper "github.com/lfdt-ibc/ibc-go/v11/modules/core/keeper"
 	ibctm "github.com/lfdt-ibc/ibc-go/v11/modules/light-clients/07-tendermint"
 	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
+	"github.com/spf13/cast"
+
+	// Force-load the tracer engines to trigger registration due to Go-Ethereum v1.10.15 changes
+	_ "github.com/ethereum/go-ethereum/eth/tracers/js"
+	_ "github.com/ethereum/go-ethereum/eth/tracers/native"
+
+	abci "github.com/cometbft/cometbft/abci/types"
+	cmtproto "github.com/cometbft/cometbft/proto/tendermint/types"
+
 	evmante "github.com/xitcoin-xtc/pos-chain/ante"
 	antetypes "github.com/xitcoin-xtc/pos-chain/ante/types"
 	evmencoding "github.com/xitcoin-xtc/pos-chain/encoding"
@@ -42,6 +40,9 @@ import (
 	cosmosevmserver "github.com/xitcoin-xtc/pos-chain/server"
 	srvflags "github.com/xitcoin-xtc/pos-chain/server/flags"
 	"github.com/xitcoin-xtc/pos-chain/utils"
+	bridge "github.com/xitcoin-xtc/pos-chain/x/bridge"
+	bridgekeeper "github.com/xitcoin-xtc/pos-chain/x/bridge/keeper"
+	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 	"github.com/xitcoin-xtc/pos-chain/x/erc20"
 	erc20keeper "github.com/xitcoin-xtc/pos-chain/x/erc20/keeper"
 	erc20types "github.com/xitcoin-xtc/pos-chain/x/erc20/types"
@@ -50,10 +51,19 @@ import (
 	feemarketkeeper "github.com/xitcoin-xtc/pos-chain/x/feemarket/keeper"
 	feemarkettypes "github.com/xitcoin-xtc/pos-chain/x/feemarket/types"
 	ibccallbackskeeper "github.com/xitcoin-xtc/pos-chain/x/ibc/callbacks/keeper"
+	validatoradmission "github.com/xitcoin-xtc/pos-chain/x/validatoradmission"
+	validatoradmissionkeeper "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/keeper"
+	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
+	validatorincentives "github.com/xitcoin-xtc/pos-chain/x/validatorincentives"
+	validatorincentiveskeeper "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/keeper"
+	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
 	"github.com/xitcoin-xtc/pos-chain/x/vm"
 	evmkeeper "github.com/xitcoin-xtc/pos-chain/x/vm/keeper"
 	vmrunner "github.com/xitcoin-xtc/pos-chain/x/vm/runner"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
+
+	dbm "github.com/cosmos/cosmos-db"
+	"github.com/cosmos/gogoproto/proto"
 
 	autocliv1 "cosmossdk.io/api/cosmos/autocli/v1"
 	reflectionv1 "cosmossdk.io/api/cosmos/reflection/v1"
@@ -125,19 +135,9 @@ import (
 	"github.com/cosmos/cosmos-sdk/x/staking"
 	stakingkeeper "github.com/cosmos/cosmos-sdk/x/staking/keeper"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
-
 	"github.com/cosmos/cosmos-sdk/x/upgrade"
 	upgradekeeper "github.com/cosmos/cosmos-sdk/x/upgrade/keeper"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
-	bridge "github.com/xitcoin-xtc/pos-chain/x/bridge"
-	bridgekeeper "github.com/xitcoin-xtc/pos-chain/x/bridge/keeper"
-	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
-	validatoradmission "github.com/xitcoin-xtc/pos-chain/x/validatoradmission"
-	validatoradmissionkeeper "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/keeper"
-	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
-	validatorincentives "github.com/xitcoin-xtc/pos-chain/x/validatorincentives"
-	validatorincentiveskeeper "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/keeper"
-	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
 )
 
 func init() {

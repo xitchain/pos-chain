@@ -8,14 +8,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	testifysuite "github.com/stretchr/testify/suite"
-
-	"github.com/cosmos/gogoproto/proto"
 	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	channeltypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/types"
 	channeltypesv2 "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/v2/types"
 	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
 	ibcmockv2 "github.com/lfdt-ibc/ibc-go/v11/testing/mock/v2"
+	testifysuite "github.com/stretchr/testify/suite"
+
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
 	"github.com/xitcoin-xtc/pos-chain/testutil"
@@ -23,6 +22,8 @@ import (
 	erc20Keeper "github.com/xitcoin-xtc/pos-chain/x/erc20/keeper"
 	"github.com/xitcoin-xtc/pos-chain/x/erc20/types"
 	v2 "github.com/xitcoin-xtc/pos-chain/x/erc20/v2"
+
+	"github.com/cosmos/gogoproto/proto"
 
 	"cosmossdk.io/math"
 

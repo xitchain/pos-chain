@@ -18,7 +18,6 @@ import (
 	"github.com/cometbft/cometbft/types"
 	tmtime "github.com/cometbft/cometbft/types/time"
 
-	dbm "github.com/cosmos/cosmos-db"
 	cosmosevmhd "github.com/xitcoin-xtc/pos-chain/crypto/hd"
 	cosmosevmkeyring "github.com/xitcoin-xtc/pos-chain/crypto/keyring"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
@@ -27,6 +26,8 @@ import (
 	cosmosevmserverconfig "github.com/xitcoin-xtc/pos-chain/server/config"
 	evmnetwork "github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
+
+	dbm "github.com/cosmos/cosmos-db"
 
 	"cosmossdk.io/log/v2"
 	"cosmossdk.io/math"

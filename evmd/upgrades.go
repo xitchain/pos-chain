@@ -3,15 +3,15 @@ package evmd
 import (
 	"context"
 
+	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
+	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
+
 	sdkmath "cosmossdk.io/math"
 
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
-
-	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
-	validatorincentivestypes "github.com/xitcoin-xtc/pos-chain/x/validatorincentives/types"
 )
 
 // UpgradeName defines the on-chain upgrade name for the sample EVMD upgrade
@@ -138,8 +138,7 @@ func (app EVMD) RegisterUpgradeHandlers() {
 				if err := app.ValidatorIncentivesKeeper.InitGenesis(sdkCtx, state); err != nil {
 					return nil, err
 				}
-				fromVM[validatorincentivestypes.ModuleName] =
-					app.ModuleManager.GetVersionMap()[validatorincentivestypes.ModuleName]
+				fromVM[validatorincentivestypes.ModuleName] = app.ModuleManager.GetVersionMap()[validatorincentivestypes.ModuleName]
 			} else {
 				app.ValidatorIncentivesKeeper.SetAuthority(sdkCtx, authority)
 			}

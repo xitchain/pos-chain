@@ -5,12 +5,13 @@ import (
 	"math/big"
 	"testing"
 
-	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-
 	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
+
+	abci "github.com/cometbft/cometbft/abci/types"
+
 	"github.com/xitcoin-xtc/pos-chain"
 	"github.com/xitcoin-xtc/pos-chain/contracts"
 	evmibctesting "github.com/xitcoin-xtc/pos-chain/testutil/ibc"

@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
-	testifysuite "github.com/stretchr/testify/suite"
-
 	"github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
 	channeltypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/types"
 	channeltypesv2 "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/v2/types"
+	testifysuite "github.com/stretchr/testify/suite"
+
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
 	evmibctesting "github.com/xitcoin-xtc/pos-chain/testutil/ibc"

@@ -9,13 +9,13 @@ import (
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
-	testifysuite "github.com/stretchr/testify/suite"
-
 	ibctransfer "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer"
 	transfertypes "github.com/lfdt-ibc/ibc-go/v11/modules/apps/transfer/types"
 	clienttypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/02-client/types"
 	channeltypes "github.com/lfdt-ibc/ibc-go/v11/modules/core/04-channel/types"
 	ibctesting "github.com/lfdt-ibc/ibc-go/v11/testing"
+	testifysuite "github.com/stretchr/testify/suite"
+
 	"github.com/xitcoin-xtc/pos-chain/contracts"
 	"github.com/xitcoin-xtc/pos-chain/evmd"
 	"github.com/xitcoin-xtc/pos-chain/evmd/tests/integration"
