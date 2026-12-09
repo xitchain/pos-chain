@@ -53,6 +53,12 @@ func newSignatureTestChain(t *testing.T, keyring testkeyring.Keyring, extra ...s
 	return signatureTestChain{nw: nw, handler: grpc.NewIntegrationHandler(nw), keyring: keyring}
 }
 
+// feeMargin pays twice the queried base fee: the base fee can rise by up to
+// 1/8 per block (EIP-1559) between the query and CheckTx, and a fee exactly at
+// the queried base fee then fails with "insufficient fee" before the
+// signature is checked.
+const feeMargin = 2
+
 // unsignedSend returns a bank send from `from` with an empty signature of the
 // given mode, and the signer data to sign it with.
 func (c signatureTestChain) unsignedSend(t *testing.T, from sdk.AccAddress, pubKey cryptotypes.PubKey, mode signing.SignMode) (client.TxBuilder, authsigning.SignerData) {
@@ -68,7 +74,7 @@ func (c signatureTestChain) unsignedSend(t *testing.T, from sdk.AccAddress, pubK
 		Amount: sdk.NewCoins(sdk.NewCoin(c.nw.GetBaseDenom(), sdkmath.NewInt(1000))),
 	}))
 	builder.SetGasLimit(signatureTestGas)
-	builder.SetFeeAmount(sdk.NewCoins(sdk.NewCoin(c.nw.GetBaseDenom(), baseFee.BaseFee.MulInt64(signatureTestGas).Ceil().RoundInt())))
+	builder.SetFeeAmount(sdk.NewCoins(sdk.NewCoin(c.nw.GetBaseDenom(), baseFee.BaseFee.MulInt64(signatureTestGas*feeMargin).Ceil().RoundInt())))
 
 	var data signing.SignatureData = &signing.SingleSignatureData{SignMode: mode}
 	if multisigKey, ok := pubKey.(*kmultisig.LegacyAminoPubKey); ok {
@@ -470,7 +476,7 @@ func TestSimulationConsumesTheGasOfExecution(t *testing.T) {
 		baseFee, err := chain.handler.GetBaseFee()
 		require.NoError(t, err)
 		builder.SetGasLimit(gas)
-		builder.SetFeeAmount(sdk.NewCoins(sdk.NewCoin(chain.nw.GetBaseDenom(), baseFee.BaseFee.MulInt64(int64(gas)).Ceil().RoundInt()))) //nolint:gosec // test gas fits int64
+		builder.SetFeeAmount(sdk.NewCoins(sdk.NewCoin(chain.nw.GetBaseDenom(), baseFee.BaseFee.MulInt64(int64(gas)*feeMargin).Ceil().RoundInt()))) //nolint:gosec // test gas fits int64
 	}
 
 	for _, tc := range []struct {
