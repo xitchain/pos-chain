@@ -1,6 +1,6 @@
 # IBC at mainnet launch: closed
 
-Decision of 2026-12-09: Xitcoin mainnet starts with IBC closed.
+Decision of 2026-12-09: Xitchain mainnet starts with IBC closed.
 
 ## Why
 
@@ -13,7 +13,7 @@ of them supports ML-DSA:
 - the IBC Eureka Solidity light client (IBC to Ethereum) cannot verify them.
 
 The Cosmos SDK documentation therefore advises chains that use IBC not to
-enable ML-DSA consensus keys yet. Xitcoin chooses post-quantum validator keys
+enable ML-DSA consensus keys yet. Xitchain chooses post-quantum validator keys
 and keeps IBC closed until upstream IBC supports ML-DSA headers.
 
 ## What "closed" means

@@ -18,7 +18,7 @@ transaction that calls it is still sent and paid for by a secp256k1 account.
 
 `0x0000000000000000000000000000000000000900`
 
-This address is outside the Ethereum precompile range and the other Xitcoin
+This address is outside the Ethereum precompile range and the other Xitchain
 precompiles (`0x…0100`, `0x…0400`, `0x…0800`–`0x…0807`).
 
 ## Interface

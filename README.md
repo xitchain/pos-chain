@@ -1,6 +1,6 @@
-# Xitcoin
+# Xitchain
 
-Xitcoin is an EVM-compatible Proof-of-Stake blockchain built with Cosmos SDK, CometBFT and Cosmos EVM.
+Xitchain is an EVM-compatible Proof-of-Stake blockchain built with Cosmos SDK, CometBFT and Cosmos EVM. Its native asset is Xitcoin (XTC).
 
 It is conceived as a common and evolving infrastructure layer through which public-sector participants, sovereign operators, companies, institutions, DeFi applications, communities and developers can interact using compatible transaction and application standards.
 
@@ -8,7 +8,7 @@ The network provides a shared technical language while each participant retains 
 
 ## Architecture and interoperability
 
-Xitcoin combines:
+Xitchain combines:
 
 - CometBFT consensus and Cosmos SDK protocol modules;
 - native EVM execution and Ethereum-compatible tooling;
@@ -31,13 +31,13 @@ Cosmos and EVM activity execute on the same sovereign chain and use the same nat
 | Atomic denomination | `axtc` | `axtc` |
 | Decimals | 18 | 18 |
 
-XTC is the native asset on both the Cosmos and EVM interfaces. The EVM interface uses the canonical native precompile; no separate wrapped-XTC token is required inside the Xitcoin network.
+XTC is the native asset on both the Cosmos and EVM interfaces. The EVM interface uses the canonical native precompile; no separate wrapped-XTC token is required inside the Xitchain network.
 
 The public name is **Xitcoin Testnet**. The technical Cosmos chain ID `xitcoin-testnet-v2-1` identifies the active genesis. The retired `xitcoin-testnet-1` files remain available only for historical verification.
 
 ## Post-quantum security
 
-Xitcoin mainnet is prepared for post-quantum signatures where the software
+Xitchain mainnet is prepared for post-quantum signatures where the software
 stack supports them today (Cosmos SDK v0.55, CometBFT v0.40):
 
 - **Validators** sign blocks with **ML-DSA-65** keys (NIST FIPS 204) from
