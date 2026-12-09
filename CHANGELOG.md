@@ -34,6 +34,8 @@
 
 ### FEATURES
 
+- Post-quantum validator consensus keys: `evmd testnet init-files` (`--consensus-key-algo`, default `ml_dsa_65`) and `local_node.sh` (`CONSENSUS_KEY_ALGO`, default `ml_dsa_65`) build devnets whose genesis accepts only ML-DSA-65 validator keys; `init-files` approves its genesis validators in x/validatoradmission. The staking precompile accepts ML-DSA-65 consensus keys (1952 bytes) in `createValidator`. `scripts/verify-xitcoin-mainnet-genesis.py` requires `pub_key_types = ["ml_dsa_65"]`, ML-DSA-65 gentx keys and a 100 XTC `key_rotation_fee`. See `docs/validator-consensus-keys.md`.
+
 - [\#589](https://github.com/cosmos/evm/pull/589) Remove parallelization blockers via migration from transient to object store, refactoring of gas, indexing, and bloom utilities.
 - [\#768](https://github.com/cosmos/evm/pull/768) Added ICS-02 Client Router precompile
 - [\#815](https://github.com/cosmos/evm/pull/815) Support for multi gRPC query clients serve with old binary.

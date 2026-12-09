@@ -10,6 +10,8 @@ import (
 	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
+
 	cmn "github.com/xitcoin-xtc/pos-chain/precompiles/common"
 
 	"cosmossdk.io/core/address"
@@ -17,6 +19,7 @@ import (
 
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
@@ -140,13 +143,11 @@ func NewMsgCreateValidator(args []interface{}, denom string, addrCdc address.Cod
 		return nil, common.Address{}, err
 	}
 
-	// more details see https://github.com/cosmos/cosmos-sdk/pull/18506
-	if len(pubkeyBytes) != ed25519.PubKeySize {
-		return nil, common.Address{}, fmt.Errorf("consensus pubkey len is invalid, got: %d, expected: %d", len(pubkeyBytes), ed25519.PubKeySize)
+	consensusPubKey, err := consensusPubKeyFromBytes(pubkeyBytes)
+	if err != nil {
+		return nil, common.Address{}, err
 	}
-
-	var ed25519pk cryptotypes.PubKey = &ed25519.PubKey{Key: pubkeyBytes}
-	pubkey, err := codectypes.NewAnyWithValue(ed25519pk)
+	pubkey, err := codectypes.NewAnyWithValue(consensusPubKey)
 	if err != nil {
 		return nil, common.Address{}, err
 	}
@@ -868,6 +869,22 @@ func checkDelegationUndelegationArgs(args []interface{}) (common.Address, string
 	}
 
 	return delegatorAddr, validatorAddress, amount, nil
+}
+
+// consensusPubKeyFromBytes returns the consensus public key encoded by bz,
+// recognized by its length: 32 bytes for ed25519, 1952 bytes for ML-DSA-65
+// (post-quantum). The chain's consensus params decide which type a validator
+// may use; the staking module rejects any other type.
+// See also https://github.com/cosmos/cosmos-sdk/pull/18506.
+func consensusPubKeyFromBytes(bz []byte) (cryptotypes.PubKey, error) {
+	switch len(bz) {
+	case ed25519.PubKeySize:
+		return &ed25519.PubKey{Key: bz}, nil
+	case cmtmldsa65.PubKeySize:
+		return &mldsa65.PubKey{Key: bz}, nil
+	default:
+		return nil, fmt.Errorf("consensus pubkey len is invalid, got: %d, expected: %d (ed25519) or %d (ml_dsa_65)", len(bz), ed25519.PubKeySize, cmtmldsa65.PubKeySize)
+	}
 }
 
 // FormatConsensusPubkey format ConsensusPubkey into a base64 string

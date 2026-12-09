@@ -15,6 +15,8 @@ import (
 	bip39 "github.com/tyler-smith/go-bip39"
 
 	cmtconfig "github.com/cometbft/cometbft/config"
+	"github.com/cometbft/cometbft/crypto/ed25519"
+	"github.com/cometbft/cometbft/crypto/mldsa65"
 	"github.com/cometbft/cometbft/types"
 	tmtime "github.com/cometbft/cometbft/types/time"
 
@@ -25,6 +27,7 @@ import (
 	customnetwork "github.com/xitcoin-xtc/pos-chain/evmd/tests/network"
 	cosmosevmserverconfig "github.com/xitcoin-xtc/pos-chain/server/config"
 	evmnetwork "github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/network"
+	validatoradmissiontypes "github.com/xitcoin-xtc/pos-chain/x/validatoradmission/types"
 	evmtypes "github.com/xitcoin-xtc/pos-chain/x/vm/types"
 
 	dbm "github.com/cosmos/cosmos-db"
@@ -70,6 +73,7 @@ var (
 	flagCommitTimeout      = "commit-timeout"
 	configChanges          = "config-changes"
 	flagValidatorPowers    = "validator-powers"
+	flagConsensusKeyAlgo   = "consensus-key-algo"
 	unsafeStartValidatorFn UnsafeStartValidatorCmdCreator
 )
 
@@ -79,6 +83,7 @@ type UnsafeStartValidatorCmdCreator func(ac appCreator) *cobra.Command
 
 type initArgs struct {
 	algo              string
+	consensusKeyAlgo  string
 	chainID           string
 	keyringBackend    string
 	minGasPrices      string
@@ -194,6 +199,10 @@ Example:
 			}
 			args.algo, _ = cmd.Flags().GetString(flags.FlagKeyType)
 			args.configChanges, _ = cmd.Flags().GetStringSlice(configChanges)
+			args.consensusKeyAlgo, _ = cmd.Flags().GetString(flagConsensusKeyAlgo)
+			if err := validateConsensusKeyAlgo(args.consensusKeyAlgo); err != nil {
+				return err
+			}
 
 			validatorPowers, _ := cmd.Flags().GetIntSlice(flagValidatorPowers)
 			args.validatorPowers, err = parseValidatorPowers(validatorPowers, args.numValidators)
@@ -214,6 +223,7 @@ Example:
 	cmd.Flags().String(flags.FlagKeyringBackend, flags.DefaultKeyringBackend, "Select keyring's backend (os|file|test)")
 	cmd.Flags().Bool(flagsUseDocker, false, "test network via docker")
 	cmd.Flags().StringSlice(configChanges, []string{}, "Config changes to apply to the node: i.e. consensus.timeout_commit=50s")
+	cmd.Flags().String(flagConsensusKeyAlgo, mldsa65.KeyType, "Validator consensus key algorithm (ml_dsa_65 or ed25519); the genesis accepts only this key type")
 
 	return cmd
 }
@@ -405,7 +415,7 @@ func initTestnetFiles(
 			return fmt.Errorf("failed to apply config changes for node %d: %w", i, err)
 		}
 
-		nodeIDs[i], valPubKeys[i], err = genutil.InitializeNodeValidatorFiles(nodeConfig)
+		nodeIDs[i], valPubKeys[i], err = genutil.InitializeNodeValidatorFilesFromMnemonicWithKeyType(nodeConfig, "", args.consensusKeyAlgo)
 		if err != nil {
 			_ = os.RemoveAll(args.outputDir)
 			return err
@@ -503,7 +513,7 @@ func initTestnetFiles(
 		srvconfig.WriteConfigFile(filepath.Join(nodeDir, "config", "app.toml"), evmCfg)
 	}
 
-	if err := initGenFiles(clientCtx, mbm, args.chainID, genAccounts, genBalances, genFiles, args.numValidators); err != nil {
+	if err := initGenFiles(clientCtx, mbm, args.chainID, args.consensusKeyAlgo, genAccounts, genBalances, genFiles, args.numValidators); err != nil {
 		return err
 	}
 
@@ -550,8 +560,19 @@ func addExtraAccounts(kb keyring.Keyring, algo keyring.SignatureAlgo) ([]banktyp
 	return genBalances, genAccounts
 }
 
+// validateConsensusKeyAlgo accepts the consensus key types a devnet can use:
+// ML-DSA-65 (post-quantum, the default) or ed25519.
+func validateConsensusKeyAlgo(algo string) error {
+	switch algo {
+	case mldsa65.KeyType, ed25519.KeyType:
+		return nil
+	default:
+		return fmt.Errorf("unsupported --%s %q: use %q or %q", flagConsensusKeyAlgo, algo, mldsa65.KeyType, ed25519.KeyType)
+	}
+}
+
 func initGenFiles(
-	clientCtx client.Context, mbm module.BasicManager, chainID string,
+	clientCtx client.Context, mbm module.BasicManager, chainID, consensusKeyAlgo string,
 	genAccounts []authtypes.GenesisAccount, genBalances []banktypes.Balance,
 	genFiles []string, numValidators int,
 ) error {
@@ -592,10 +613,15 @@ func initGenFiles(
 		return err
 	}
 
+	// Validators may only use the chosen consensus key type, from genesis.
+	consensusParams := types.DefaultConsensusParams()
+	consensusParams.Validator.PubKeyTypes = []string{consensusKeyAlgo}
+
 	genDoc := types.GenesisDoc{
-		ChainID:    chainID,
-		AppState:   appGenStateJSON,
-		Validators: nil,
+		ChainID:         chainID,
+		AppState:        appGenStateJSON,
+		Validators:      nil,
+		ConsensusParams: consensusParams,
 	}
 
 	// generate empty genesis files for each validator and save
@@ -646,7 +672,10 @@ func collectGenFiles(
 
 		if appState == nil {
 			// set the canonical application state (they should not differ)
-			appState = nodeAppState
+			appState, err = approveGenesisValidators(nodeAppState)
+			if err != nil {
+				return err
+			}
 		}
 
 		genFile := nodeConfig.GenesisFile()
@@ -664,6 +693,62 @@ func collectGenFiles(
 	}
 
 	return nil
+}
+
+// approveGenesisValidators fills x/validatoradmission with the validators of
+// the genesis transactions, so a devnet made by init-files starts: Xitcoin
+// rejects a genesis validator that is not approved. The authority is the first
+// funded account and the minimum self delegation is the genesis self
+// delegation (the same policy as the system tests).
+func approveGenesisValidators(appState json.RawMessage) (json.RawMessage, error) {
+	var state map[string]json.RawMessage
+	if err := json.Unmarshal(appState, &state); err != nil {
+		return nil, err
+	}
+	var genutilState struct {
+		GenTxs []struct {
+			Body struct {
+				Messages []struct {
+					ValidatorAddress string `json:"validator_address"`
+					Value            struct {
+						Denom  string `json:"denom"`
+						Amount string `json:"amount"`
+					} `json:"value"`
+				} `json:"messages"`
+			} `json:"body"`
+		} `json:"gen_txs"`
+	}
+	if err := json.Unmarshal(state[genutiltypes.ModuleName], &genutilState); err != nil {
+		return nil, err
+	}
+	var bankState struct {
+		Balances []struct {
+			Address string `json:"address"`
+		} `json:"balances"`
+	}
+	if err := json.Unmarshal(state[banktypes.ModuleName], &bankState); err != nil {
+		return nil, err
+	}
+	if len(genutilState.GenTxs) == 0 || len(bankState.Balances) == 0 {
+		return nil, fmt.Errorf("no genesis validator or funded account to approve")
+	}
+
+	admission := validatoradmissiontypes.GenesisState{Authority: bankState.Balances[0].Address}
+	for _, tx := range genutilState.GenTxs {
+		if len(tx.Body.Messages) == 0 {
+			return nil, fmt.Errorf("empty genesis transaction")
+		}
+		msg := tx.Body.Messages[0]
+		admission.ApprovedValidators = append(admission.ApprovedValidators, msg.ValidatorAddress)
+		admission.MinimumSelfDelegation = msg.Value.Amount + msg.Value.Denom
+	}
+	admission.MaxApprovedValidators = uint32(len(admission.ApprovedValidators)) //nolint:gosec // bounded by the validator count
+	bz, err := json.Marshal(admission)
+	if err != nil {
+		return nil, err
+	}
+	state[validatoradmissiontypes.ModuleName] = bz
+	return json.Marshal(state)
 }
 
 func getIP(i int, startingIPAddr string) (ip string, err error) {

@@ -73,6 +73,18 @@ Production custody, recovery and signer-change procedures must be documented and
 
 Releases before this change checked only top-level messages; see the security review of 2026-11-21 in `docs/`.
 
+## Consensus keys
+
+Mainnet validators use ML-DSA-65 consensus keys (post-quantum, NIST FIPS 204)
+from genesis: the mainnet genesis accepts no other key type
+(`consensus.params.validator.pub_key_types = ["ml_dsa_65"]`), and
+`scripts/verify-xitcoin-mainnet-genesis.py` rejects a candidate that differs.
+Key generation, Cosmos-KMS remote signing, key rotation and the block size
+impact are described in
+[docs/validator-consensus-keys.md](docs/validator-consensus-keys.md).
+
+The active testnet `xitcoin-testnet-v2-1` still uses ed25519 validator keys.
+
 ## Mandatory validation
 
 1. Reject an unapproved `CreateValidator` transaction.

@@ -167,7 +167,7 @@ The precompile uses standard gas configuration for storage operations.
 
 1. **Self-delegation**: Initial stake must meet minimum self-delegation requirement
 2. **Commission rates**: Must be within valid ranges (0-100%)
-3. **Public key**: Must be a valid ed25519 consensus public key
+3. **Public key**: Must be a valid consensus public key of a type the chain accepts (`consensus_params.validator.pub_key_types`): ML-DSA-65 (1952 bytes, post-quantum) or ed25519 (32 bytes)
 4. **Description**: All fields are optional except moniker
 
 ### Delegation Operations
@@ -181,7 +181,7 @@ The precompile uses standard gas configuration for storage operations.
 
 - **Validator addresses**: Can be either Ethereum hex or Cosmos bech32 format
 - **Delegator addresses**: Ethereum hex addresses
-- **Consensus pubkey**: Base64 encoded ed25519 public key
+- **Consensus pubkey**: Base64 encoded consensus public key (`evmd comet show-validator`): 1952 bytes for ML-DSA-65, 32 bytes for ed25519
 
 ### Commission Updates
 

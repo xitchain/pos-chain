@@ -1,4 +1,4 @@
-"""Tests for the gentx signature check of verify-xitcoin-mainnet-genesis.py.
+"""Tests for the gentx signature and post-quantum checks of verify-xitcoin-mainnet-genesis.py.
 
 Run with `python3 -m unittest scripts/test_verify_xitcoin_mainnet_genesis.py`
 or `make test-scripts`.
@@ -61,3 +61,40 @@ class GentxSignatureTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def pq_genesis(pub_key_types=("ml_dsa_65",), key_type=VERIFY.MLDSA65_PUBKEY, key_size=1952,
+               fee=None):
+    message = {"pubkey": {"@type": key_type, "key": base64.b64encode(bytes(key_size)).decode()}}
+    return {
+        "consensus": {"params": {"validator": {"pub_key_types": list(pub_key_types)}}},
+        "app_state": {
+            "genutil": {"gen_txs": [{"body": {"messages": [message]}}]},
+            "staking": {"params": {"key_rotation_fee": fee or {
+                "denom": "axtc", "amount": str(100 * 10**18)}}},
+        },
+    }
+
+
+class PostQuantumConsensusTest(unittest.TestCase):
+    def rejected(self, genesis, message):
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.check_post_quantum_consensus(genesis)
+        self.assertIn(message, str(raised.exception))
+
+    def test_ml_dsa_only(self):
+        VERIFY.check_post_quantum_consensus(pq_genesis())
+
+    def test_pub_key_types(self):
+        self.rejected(pq_genesis(pub_key_types=("ed25519",)), "pub_key_types")
+        self.rejected(pq_genesis(pub_key_types=("ed25519", "ml_dsa_65")), "pub_key_types")
+        self.rejected(pq_genesis(pub_key_types=()), "pub_key_types")
+
+    def test_gentx_consensus_key(self):
+        self.rejected(pq_genesis(key_type="/cosmos.crypto.ed25519.PubKey", key_size=32),
+                      "ML-DSA-65 consensus key")
+        self.rejected(pq_genesis(key_size=1951), "1952 bytes")
+
+    def test_key_rotation_fee(self):
+        self.rejected(pq_genesis(fee={"denom": "axtc", "amount": "1000000"}), "key_rotation_fee")
+        self.rejected(pq_genesis(fee={"denom": "stake", "amount": str(100 * 10**18)}), "key_rotation_fee")
