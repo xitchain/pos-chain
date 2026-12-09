@@ -43,6 +43,10 @@ stack supports them today (Cosmos SDK v0.55, CometBFT v0.40):
 - **Validators** sign blocks with **ML-DSA-65** keys (NIST FIPS 204) from
   genesis; the mainnet genesis accepts no other validator key type. See
   [validator consensus keys](docs/validator-consensus-keys.md).
+- **Accounts**: Cosmos accounts (`xtc1…`) can use **ML-DSA-65** keys
+  (`keys add --key-type ml_dsa_65`) to sign Cosmos transactions. Ethereum
+  (`0x…`) accounts and EVM transactions still use secp256k1 (ECDSA). See
+  [post-quantum accounts](docs/post-quantum-accounts.md).
 
 IBC light clients cannot verify ML-DSA-signed blocks yet, so **IBC is closed
 at mainnet launch** and opens when upstream IBC supports ML-DSA headers; see

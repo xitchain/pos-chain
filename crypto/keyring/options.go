@@ -5,6 +5,7 @@ import (
 	"github.com/xitcoin-xtc/pos-chain/crypto/hd"
 	"github.com/xitcoin-xtc/pos-chain/wallets/ledger"
 
+	sdkhd "github.com/cosmos/cosmos-sdk/crypto/hd"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	cosmosLedger "github.com/cosmos/cosmos-sdk/crypto/ledger"
 	"github.com/cosmos/cosmos-sdk/crypto/types"
@@ -15,8 +16,11 @@ const AppName = "Ethereum"
 
 var (
 	// SupportedAlgorithms defines the list of signing algorithms used on Cosmos EVM:
-	//  - eth_secp256k1 (Ethereum)
-	SupportedAlgorithms = keyring.SigningAlgoList{hd.EthSecp256k1}
+	//  - eth_secp256k1 (Ethereum), the default;
+	//  - ml_dsa_65 (NIST FIPS 204, post-quantum) for Cosmos accounts
+	//    (`keys add --key-type ml_dsa_65`). Such an account signs Cosmos
+	//    transactions only: EVM transactions always need an eth_secp256k1 key.
+	SupportedAlgorithms = keyring.SigningAlgoList{hd.EthSecp256k1, sdkhd.MlDsa65}
 	// SupportedAlgorithmsLedger defines the list of signing algorithms used by Cosmos EVM for the Ledger device:
 	//  - secp256k1 (in order to comply with Cosmos SDK)
 	// The Ledger derivation function is responsible for all signing and address generation.

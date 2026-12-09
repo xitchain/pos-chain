@@ -11,6 +11,7 @@ import (
 	"github.com/xitcoin-xtc/pos-chain/server/config"
 
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256r1"
@@ -46,6 +47,8 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 
 	ethsecKey, _ := ethsecp256k1.GenerateKey()
 	skR1, _ := secp256r1.GenPrivKey()
+	skMlDsa65, err := mldsa65.GenPrivKey()
+	require.NoError(t, err)
 
 	type args struct {
 		meter  storetypes.GasMeter
@@ -75,6 +78,22 @@ func TestConsumeSignatureVerificationGas(t *testing.T) {
 			"PubKeySecp256k1",
 			args{storetypes.NewInfiniteGasMeter(), nil, secp256k1.GenPrivKey().PubKey(), params},
 			p.SigVerifyCostSecp256k1,
+			false,
+		},
+		{
+			"PubKeyMlDsa65",
+			args{storetypes.NewInfiniteGasMeter(), nil, skMlDsa65.PubKey(), params},
+			ante.MlDsa65VerifyCost,
+			false,
+		},
+		{
+			"PubKeyMlDsa65 with a higher param",
+			args{storetypes.NewInfiniteGasMeter(), nil, skMlDsa65.PubKey(), func() authtypes.Params {
+				higher := authtypes.DefaultParams()
+				higher.SigVerifyCostMlDsa65 = 50000
+				return higher
+			}()},
+			50000,
 			false,
 		},
 		{

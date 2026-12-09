@@ -34,6 +34,8 @@
 
 ### FEATURES
 
+- Accept ML-DSA-65 (`/cosmos.crypto.mldsa65.PubKey`) signatures on Cosmos transactions: ante gas of `max(21000, sig_verify_cost_mldsa65)` per signature, `ml_dsa_65` in the keyring and CLI (`keys add --key-type ml_dsa_65`). See `docs/post-quantum-accounts.md`.
+
 - IBC closed at mainnet launch (ML-DSA-65 consensus keys are not yet supported by IBC light clients): `scripts/verify-xitcoin-mainnet-genesis.py` requires no IBC client, connection or channel, `allowed_clients = []`, ICS-20 disabled and the ICS-20/ICS-02 precompiles inactive. See `docs/ibc-launch-policy.md`.
 
 - Post-quantum validator consensus keys: `evmd testnet init-files` (`--consensus-key-algo`, default `ml_dsa_65`) and `local_node.sh` (`CONSENSUS_KEY_ALGO`, default `ml_dsa_65`) build devnets whose genesis accepts only ML-DSA-65 validator keys; `init-files` approves its genesis validators in x/validatoradmission. The staking precompile accepts ML-DSA-65 consensus keys (1952 bytes) in `createValidator`. `scripts/verify-xitcoin-mainnet-genesis.py` requires `pub_key_types = ["ml_dsa_65"]`, ML-DSA-65 gentx keys and a 100 XTC `key_rotation_fee`. See `docs/validator-consensus-keys.md`.

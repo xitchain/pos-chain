@@ -8,6 +8,7 @@ import (
 	errorsmod "cosmossdk.io/errors"
 
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
@@ -21,6 +22,14 @@ var _ authante.SignatureVerificationGasConsumer = SigVerificationGasConsumer
 
 const (
 	Secp256k1VerifyCost uint64 = 21000
+
+	// MlDsa65VerifyCost is the minimum gas charged to verify an ML-DSA-65
+	// signature: the same as an Ethereum key signature, so a post-quantum
+	// signature is never cheaper to submit than a classic one. One
+	// verification takes about 130 µs (measured: about 4.4 times an
+	// ecrecover), far below what 21000 gas buys. The x/auth param
+	// SigVerifyCostMlDsa65 applies when it is higher.
+	MlDsa65VerifyCost uint64 = Secp256k1VerifyCost
 )
 
 // SigVerificationGasConsumer is the Cosmos EVM implementation of SignatureVerificationGasConsumer. It consumes gas
@@ -32,7 +41,12 @@ const (
 //
 // - secp256k1 (Cosmos keys)
 //
-// - ed25519 (Validators)
+// - ml_dsa_65 (post-quantum Cosmos keys, NIST FIPS 204), charged the larger of
+// MlDsa65VerifyCost and the x/auth param SigVerifyCostMlDsa65; its 3309-byte
+// signature and 1952-byte public key are also charged per byte of transaction
+// (TxSizeCostPerByte)
+//
+// - ed25519 (Validators), rejected for transactions
 //
 // - multisig (Cosmos SDK multisigs)
 func SigVerificationGasConsumer(
@@ -48,6 +62,10 @@ func SigVerificationGasConsumer(
 	case *secp256k1.PubKey:
 		// Cosmos keys
 		meter.ConsumeGas(params.SigVerifyCostSecp256k1, "ante verify: secp256k1")
+		return nil
+	case *mldsa65.PubKey:
+		// Post-quantum Cosmos keys
+		meter.ConsumeGas(max(MlDsa65VerifyCost, params.SigVerifyCostMlDsa65), "ante verify: ml_dsa_65")
 		return nil
 	case *ed25519.PubKey:
 		// Validator keys

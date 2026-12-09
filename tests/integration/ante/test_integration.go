@@ -10,6 +10,7 @@ import (
 	//nolint:revive // dot imports are fine for Ginkgo
 	. "github.com/onsi/gomega"
 
+	evmante "github.com/xitcoin-xtc/pos-chain/ante"
 	testconstants "github.com/xitcoin-xtc/pos-chain/testutil/constants"
 	commonfactory "github.com/xitcoin-xtc/pos-chain/testutil/integration/base/factory"
 	"github.com/xitcoin-xtc/pos-chain/testutil/integration/evm/factory"
@@ -21,6 +22,7 @@ import (
 
 	"cosmossdk.io/math"
 
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
@@ -219,6 +221,48 @@ func TestIntegrationAnteHandler(t *testing.T, create network.CreateEvmApp, optio
 				rewardsRes, err := s.grpcHandler.GetDelegationTotalRewards(addr.String())
 				Expect(err).To(BeNil())
 				Expect(rewardsRes.Total.Empty()).To(BeTrue())
+			})
+		})
+
+		Context("and the sender account signs with an ML-DSA-65 key", Ordered, func() {
+			var (
+				pqPriv *mldsa65.PrivKey
+				pqAddr sdk.AccAddress
+			)
+
+			BeforeAll(func() {
+				pk, err := mldsa65.GenPrivKey()
+				Expect(err).To(BeNil())
+				pqPriv = &pk
+				pqAddr = sdk.AccAddress(pqPriv.PubKey().Address())
+
+				err = utils.FundAccountWithBaseDenom(s.factory, s.network, s.keyring.GetKey(0), pqAddr, math.NewInt(1e18))
+				Expect(err).To(BeNil())
+				Expect(s.network.NextBlock()).To(BeNil())
+			})
+
+			It("should accept the transaction and charge the ML-DSA-65 verification cost", func() {
+				receiverAddr, _ := testutiltx.NewAccAddressAndKey()
+				transferAmt := math.NewInt(1e14)
+				msg := &banktypes.MsgSend{
+					FromAddress: pqAddr.String(),
+					ToAddress:   receiverAddr.String(),
+					Amount:      sdk.Coins{sdk.Coin{Amount: transferAmt, Denom: s.network.GetBaseDenom()}},
+				}
+
+				res, err := s.factory.ExecuteCosmosTx(pqPriv, commonfactory.CosmosTxArgs{Msgs: []sdk.Msg{msg}})
+				Expect(err).To(BeNil())
+				Expect(res.IsOK()).To(BeTrue(), res.GetLog())
+				Expect(res.GasUsed).To(BeNumerically(">=", evmante.MlDsa65VerifyCost))
+				Expect(s.network.NextBlock()).To(BeNil())
+
+				balanceRes, err := s.grpcHandler.GetBalanceFromBank(receiverAddr, s.network.GetBaseDenom())
+				Expect(err).To(BeNil())
+				Expect(balanceRes.Balance.Amount).To(Equal(transferAmt))
+
+				accRes, err := s.grpcHandler.GetAccount(pqAddr.String())
+				Expect(err).To(BeNil())
+				Expect(accRes.GetPubKey()).To(BeAssignableToTypeOf(&mldsa65.PubKey{}))
 			})
 		})
 	})
