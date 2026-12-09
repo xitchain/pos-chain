@@ -1,6 +1,6 @@
 # Post-quantum accounts (ML-DSA-65)
 
-Xitcoin accepts Cosmos accounts whose key is **ML-DSA-65** (NIST FIPS 204),
+Xitchain accepts Cosmos accounts whose key is **ML-DSA-65** (NIST FIPS 204),
 in addition to the usual `eth_secp256k1` accounts. An ML-DSA-65 account is an
 ordinary `xtc1…` address that holds XTC and signs **Cosmos transactions**
 (bank sends, staking, governance, …).

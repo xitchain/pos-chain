@@ -1,6 +1,6 @@
 # Validator consensus keys: ML-DSA-65
 
-Xitcoin validators sign blocks with **ML-DSA-65** consensus keys (NIST FIPS 204,
+Xitchain validators sign blocks with **ML-DSA-65** consensus keys (NIST FIPS 204,
 security category 3), a post-quantum signature scheme, from the first block of
 mainnet. Support comes from Cosmos SDK v0.55 and CometBFT v0.40.
 
@@ -35,7 +35,7 @@ validators and in [Measurements](#measurements) below.
 
 ## Generate a consensus key
 
-Use the Xitcoin node binary of the release (v0.55 stack or later). Older
+Use the Xitchain node binary of the release (v0.55 stack or later). Older
 binaries cannot read ML-DSA-65 keys.
 
 ```bash
@@ -117,7 +117,7 @@ Notes:
 
 Cosmos SDK v0.55 adds `MsgRotateConsPubKey`. A validator can rotate its
 consensus key once per unbonding period and pays `key_rotation_fee`
-(100 XTC on Xitcoin, burned). The new key must be of a type listed in
+(100 XTC on Xitchain, burned). The new key must be of a type listed in
 `pub_key_types`, so on mainnet it is ML-DSA-65.
 
 ## Testnet
@@ -137,7 +137,7 @@ ML-DSA-65 is an operator decision with two options:
 
 ML-DSA-65 consensus keys are not yet supported by IBC light clients (Hermes
 cannot relay headers signed with ML-DSA, and the IBC Eureka Solidity light
-client cannot verify them). Xitcoin therefore opens no IBC connection at
+client cannot verify them). Xitchain therefore opens no IBC connection at
 launch; see the [IBC launch policy](ibc-launch-policy.md).
 
 ## Measurements
