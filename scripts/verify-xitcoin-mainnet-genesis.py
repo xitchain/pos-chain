@@ -21,6 +21,9 @@ GENTX_SIGN_MODES = {"SIGN_MODE_DIRECT", "SIGN_MODE_LEGACY_AMINO_JSON"}
 MLDSA65_KEY_TYPE = "ml_dsa_65"
 MLDSA65_PUBKEY = "/cosmos.crypto.mldsa65.PubKey"
 MLDSA65_PUBKEY_SIZE = 1952
+# IBC precompiles (x/vm/types/precompiles.go): inactive while IBC is closed.
+ICS20_PRECOMPILE = "0x0000000000000000000000000000000000000802"
+ICS02_PRECOMPILE = "0x0000000000000000000000000000000000000807"
 # x/staking key_rotation_fee (evmd.KeyRotationFeeXTC).
 KEY_ROTATION_FEE_ATOMIC = 100 * 10**18
 EXPECTED_MONIKERS = {
@@ -78,6 +81,50 @@ def check_post_quantum_consensus(candidate):
     fee = require(candidate, "app_state", "staking", "params", "key_rotation_fee")
     if fee != {"denom": "axtc", "amount": str(KEY_ROTATION_FEE_ATOMIC)}:
         fail("staking key_rotation_fee must be 100 XTC in axtc")
+
+
+def check_ibc_closed(candidate):
+    """IBC stays closed at launch.
+
+    IBC light clients cannot verify headers signed with ML-DSA-65 consensus
+    keys yet (Hermes relaying and the IBC Eureka Solidity light client break),
+    so mainnet starts with no IBC client, connection or channel, no client
+    type allowed (MsgCreateClient fails and any client would be
+    Unauthorized), ICS-20 transfers disabled and the IBC precompiles inactive.
+    Opening IBC later is an explicit parameter change by the IBC authority.
+    """
+    app = require(candidate, "app_state")
+    ibc = require(app, "ibc")
+    client = require(ibc, "client_genesis")
+    for key in ("clients", "clients_consensus", "clients_metadata"):
+        if client.get(key):
+            fail(f"ibc.client_genesis.{key} must be empty: IBC is closed at launch")
+    if require(client, "params", "allowed_clients") != []:
+        fail("ibc client params.allowed_clients must be [] while IBC is closed")
+    if client.get("create_localhost"):
+        fail("ibc localhost client must not be created at genesis")
+    if require(ibc, "connection_genesis").get("connections"):
+        fail("ibc connections must be empty: IBC is closed at launch")
+    channels = require(ibc, "channel_genesis")
+    for key in ("channels", "commitments", "acknowledgements", "receipts"):
+        if channels.get(key):
+            fail(f"ibc.channel_genesis.{key} must be empty: IBC is closed at launch")
+    if ibc.get("client_v2_genesis", {}).get("counterparty_infos"):
+        fail("ibc v2 counterparties must be empty: IBC is closed at launch")
+    for key, value in ibc.get("channel_v2_genesis", {}).items():
+        if value:
+            fail(f"ibc.channel_v2_genesis.{key} must be empty: IBC is closed at launch")
+    transfer = require(app, "transfer")
+    if require(transfer, "params") != {"send_enabled": False, "receive_enabled": False}:
+        fail("ICS-20 send and receive must be disabled while IBC is closed")
+    if transfer.get("denoms") or transfer.get("total_escrowed"):
+        fail("ICS-20 must start with no IBC denoms or escrow")
+    active = {
+        address.lower()
+        for address in require(app, "evm", "params", "active_static_precompiles")
+    }
+    if active & {ICS20_PRECOMPILE, ICS02_PRECOMPILE}:
+        fail("ICS-20 and ICS-02 precompiles must be inactive while IBC is closed")
 
 
 def load_json(path):
@@ -190,6 +237,7 @@ def validate(candidate, testnet, expected_bootstrap):
         fail("candidate genesis contains the testnet administrative multisig")
 
     check_post_quantum_consensus(candidate)
+    check_ibc_closed(candidate)
 
     app = require(candidate, "app_state")
     validate_bridge(require(app, "bridge"), expected_bootstrap)
