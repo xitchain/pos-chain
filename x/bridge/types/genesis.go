@@ -45,6 +45,10 @@ func UTCDay(unixTime int64) uint64 {
 // processed source deposit. Records of the current signer set version must
 // list only configured bridge signers as approvers; records of an earlier
 // version were verified against a signer set the genesis no longer contains.
+// ProcessedGuardianPauses lists the consumed guardian pause IDs (store
+// prefix 0x06) as canonical 0x-prefixed lowercase hex, so that a guardian
+// pause applied before an export cannot be applied again after the import
+// and a resume.
 // ValidateForChain adds the checks that need the chain ID and genesis time.
 
 // GenesisState deliberately contains no enabled default route. A route may be
@@ -62,6 +66,8 @@ type GenesisState struct {
 	DailyUsage         *DailyUsage              `json:"daily_usage,omitempty"`
 	AttestationRecords []AttestationRecord      `json:"attestation_records,omitempty"`
 	OutboundTransfers  []OutboundTransferRecord `json:"outbound_transfers,omitempty"`
+
+	ProcessedGuardianPauses []string `json:"processed_guardian_pauses,omitempty"`
 }
 
 // DailyUsage is the usage of the route's daily limit on one UTC day: the
@@ -77,7 +83,8 @@ func DefaultGenesisState() GenesisState { return GenesisState{} }
 func (g GenesisState) Validate() error {
 	if g.RouteConfig == nil {
 		if g.Paused || g.OutstandingAmount != "" || g.OutboundNonce != 0 || g.ControlNonce != 0 || len(g.ProcessedSourceDeposits) != 0 ||
-			g.SignerSetVersion != 0 || g.DailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 {
+			g.SignerSetVersion != 0 || g.DailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 ||
+			len(g.ProcessedGuardianPauses) != 0 {
 			return errors.New("bridge state requires a route configuration")
 		}
 		return nil
@@ -101,6 +108,17 @@ func (g GenesisState) Validate() error {
 	}
 	if err := g.validateRecords(seen); err != nil {
 		return err
+	}
+	pauses := make(map[string]struct{}, len(g.ProcessedGuardianPauses))
+	for _, value := range g.ProcessedGuardianPauses {
+		_, canonical, err := ParseAttestationID(value)
+		if err != nil || canonical != value {
+			return errors.New("processed guardian pause IDs must be canonical 0x-prefixed lowercase hex")
+		}
+		if _, exists := pauses[canonical]; exists {
+			return errors.New("duplicate processed guardian pause ID")
+		}
+		pauses[canonical] = struct{}{}
 	}
 	if g.DailyUsage != nil {
 		if _, err := ParseAmount(g.DailyUsage.Amount); err != nil {

@@ -11,6 +11,14 @@ import (
 	errorsmod "cosmossdk.io/errors"
 )
 
+// MaxGuardianPauseWindowSeconds bounds how far ahead of the block time a
+// guardian pause may expire when it is applied: 24 hours. A signed pause is
+// therefore usable for at most one day, and a guardian signature that leaks
+// cannot be held back to pause the route long after it was produced. A pause
+// signed with a later expiry is refused until the block time is within the
+// window.
+const MaxGuardianPauseWindowSeconds int64 = 24 * 60 * 60
+
 // GuardianPauseAction can request a suspension only. It cannot change limits,
 // resume a route, transfer assets, mint, or access reserves.
 type GuardianPauseAction struct {
@@ -28,6 +36,33 @@ func (a GuardianPauseAction) Validate() error {
 	}
 	if a.ExpiresUnix <= 0 {
 		return errorsmod.Wrap(ErrInvalidGuardianPause, "guardian pause expiry must be positive")
+	}
+	return nil
+}
+
+// ValidateWindow checks the expiry against the block time nowUnix: the pause
+// must not have expired and must expire within MaxGuardianPauseWindowSeconds.
+func (a GuardianPauseAction) ValidateWindow(nowUnix int64) error {
+	if nowUnix >= a.ExpiresUnix {
+		return ErrGuardianPauseExpired
+	}
+	if a.ExpiresUnix-nowUnix > MaxGuardianPauseWindowSeconds {
+		return errorsmod.Wrap(ErrInvalidGuardianPause, "guardian pause expiry is more than 24 hours after the block time")
+	}
+	return nil
+}
+
+// ValidateGuardianPauseKey checks the two route configuration fields a
+// guardian pause needs: the route ID it is bound to and the guardian address
+// that must have signed it. A pause does not depend on the rest of the
+// configuration (signers, limits), so a stored configuration that fails a
+// later, stricter validation can still be paused.
+func ValidateGuardianPauseKey(routeID, guardian string) error {
+	if !validRouteID(routeID) {
+		return ErrInvalidRouteID
+	}
+	if !common.IsHexAddress(guardian) {
+		return errorsmod.Wrap(ErrInvalidRouteConfig, "invalid bridge guardian")
 	}
 	return nil
 }

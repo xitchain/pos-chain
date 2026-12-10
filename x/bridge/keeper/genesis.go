@@ -59,6 +59,13 @@ func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
 			}
 			k.setDailyUsage(ctx, config.RouteID, state.DailyUsage.UTCDay, used.BigInt())
 		}
+		for _, value := range state.ProcessedGuardianPauses {
+			id, _, err := types.ParseAttestationID(value)
+			if err != nil {
+				panic(err)
+			}
+			k.markGuardianPauseProcessed(ctx, id)
+		}
 		for _, record := range state.AttestationRecords {
 			id, err := record.ID()
 			if err != nil {
@@ -104,6 +111,9 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 	genesis.ControlNonce = k.ControlNonce(ctx)
 	for _, id := range k.ProcessedSourceDeposits(ctx) {
 		genesis.ProcessedSourceDeposits = append(genesis.ProcessedSourceDeposits, "0x"+hex.EncodeToString(id[:]))
+	}
+	for _, id := range k.ProcessedGuardianPauses(ctx) {
+		genesis.ProcessedGuardianPauses = append(genesis.ProcessedGuardianPauses, types.HexID(id))
 	}
 	genesis.SignerSetVersion = k.SignerSetVersion(ctx)
 	// The export context carries no block time, so the most recent bucket is

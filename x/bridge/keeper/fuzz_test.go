@@ -577,7 +577,7 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 
 func (h *bridgeHarness) pause(step int, variant byte) {
 	before := h.snapshot()
-	mode := variant % 5
+	mode := variant % 6
 	if mode == 4 && len(h.usedPauses) == 0 {
 		mode = 0
 	}
@@ -600,13 +600,16 @@ func (h *bridgeHarness) pause(step int, variant byte) {
 		signer = h.signers[0] // not the guardian
 	case 3:
 		chainID = types.MainnetChainID
+	case 5:
+		action.ExpiresUnix = h.now() + types.MaxGuardianPauseWindowSeconds + 1 // beyond the 24 h window
 	}
 	digest, err := types.GuardianPauseDigest(action, chainID)
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	msg := &types.MsgEmergencyPauseRoute{Submitter: h.users[0].String(), RouteId: action.RouteID, Nonce: action.Nonce, ExpiresUnix: action.ExpiresUnix, GuardianSignature: sign(h.t, digest, signer)[0]}
-	want := mode == 0 && !before.paused
+	// A valid pause of a paused route succeeds as a no-op that consumes its ID.
+	want := mode == 0
 	err = h.deliver("pause", func(ctx sdk.Context) error { _, err := h.server.EmergencyPauseRoute(ctx, msg); return err })
 	if (err == nil) != want {
 		h.t.Fatalf("step %d: guardian pause variant %d accepted=%v, model %v (err %v)", step, mode, err == nil, want, err)

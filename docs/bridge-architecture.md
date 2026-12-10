@@ -54,7 +54,8 @@ The Cronos `depositId` itself commits to the Cronos chain ID, vault, route, depo
 - Inbound: the replay key is the source deposit, `sha256("xitcoin-bridge-source-deposit-v1" || 0x00 || source_chain_id || 0x00 || source_ref)` (`Attestation.ID`). It excludes the deadline and every other signed field, so any number of approvals for one deposit (for example a re-issued approval with a later deadline) can mint at most once. Keys are stored under prefix `0x01`, exported in genesis as `processed_source_deposits` and queried with `attestation` (or `attestation-status`).
 - Outbound: the vault records each `sourceBurnId` once.
 - Control actions: the control nonce is strictly sequential (`control_nonce`, store key `0x09`). An action is accepted only with nonce `control_nonce + 1`; `update_route_config` and `resume_route` share the sequence. An older signed action that is still inside its validity window can therefore never be applied after a newer one.
-- Guardian pauses: each pause action ID is recorded once and expires; a pause can only set `paused = true`.
+- Guardian pauses: each pause action ID (store prefix `0x06`) is recorded once, and a pause can only set `paused = true`. When it is applied, a pause must not have expired and must expire at most 24 hours after the block time (`types.MaxGuardianPauseWindowSeconds`); a pause signed with a later expiry is refused until the block time comes within 24 hours of it. A valid pause of a route that is already paused succeeds without changing the route, consumes its ID and emits `bridge_route_paused` with `already_paused = true`: a failed transaction reverts every write, so refusing it would leave the ID unconsumed and its signed bytes, public in the failed transaction, usable again after a resume. Consumed pause IDs are exported in genesis as `processed_guardian_pauses` (canonical `0x`-prefixed lowercase hex) and imported again.
+- A guardian pause reads only the route ID and the guardian address of the stored configuration (`types.ValidateGuardianPauseKey`). It does not apply the full configuration validation, so a stored configuration that a stricter release rejects can still be paused. Every other bridge message still requires a fully valid configuration.
 
 ## Roles
 
@@ -289,12 +290,12 @@ store value). An invalid account address is the SDK's
 | 9 | `ErrInvalidChainID` | chain ID is empty, too long, has a forbidden character or is not a canonical EVM chain ID | fix the request |
 | 10 | `ErrInvalidRouteConfig` | route configuration (signers, guardian, limits) is invalid. A stored route that fails validation makes every route transaction fail with the code of the failing field (3, 9 or 10) | fix the request, or the route needs repair |
 | 11 | `ErrInvalidControlAction` | control action, payload hash, nonce or validity window is invalid | fix the request |
-| 12 | `ErrInvalidGuardianPause` | guardian pause nonce or expiry is invalid | fix the request |
+| 12 | `ErrInvalidGuardianPause` | guardian pause nonce or expiry is invalid, or the expiry is more than 24 hours after the block time | fix the request, or submit it later |
 | 13 | `ErrInvalidSignature` | an approval or control signature is malformed (length, recovery ID, values) | re-sign |
 | 14 | `ErrInvalidApprovals` | wrong number of approvals, an approval not from a configured signer (or the guardian), or a duplicate approval | collect valid approvals |
 | 15 | `ErrRouteDisabled` | no route is configured, or it is disabled | wait for the route |
 | 16 | `ErrRoutePaused` | the route is paused | wait for the resume |
-| 17 | `ErrRouteAlreadyPaused` | the route is already paused | none |
+| 17 | `ErrRouteAlreadyPaused` | the route is already paused. No longer returned by `MsgEmergencyPauseRoute`, which succeeds as a no-op (`already_paused = true`) | none |
 | 18 | `ErrRouteNotPaused` | resume of a route that is not paused | none |
 | 19 | `ErrRouteAlreadyInitialized` | a route is already configured | none |
 | 20 | `ErrAttestationRouteMismatch` | route ID differs from the configured route | fix the request |

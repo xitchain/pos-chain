@@ -218,6 +218,8 @@ def validate_bridge(bridge, expected_bootstrap):
         fail("bridge control and outbound nonces must start at zero")
     if bridge.get("attestation_records") or bridge.get("outbound_transfers") or bridge.get("daily_usage"):
         fail("bridge must not start with transfer records or daily usage")
+    if bridge.get("processed_guardian_pauses"):
+        fail("bridge must not start with processed guardian pauses")
     if bridge.get("signer_set_version", 1) != 1:
         fail("bridge signer set version must start at 1")
 
