@@ -73,6 +73,17 @@ type GenesisState struct {
 	OutboundTransfers  []OutboundTransferRecord `json:"outbound_transfers,omitempty"`
 
 	ProcessedGuardianPauses []string `json:"processed_guardian_pauses,omitempty"`
+
+	// CronosVault and CronosAsset are the CronosEndpoints of the route: the
+	// CronosBridgeVault and the Cronos XTC token contract, refused as
+	// outbound destinations. Both are optional.
+	CronosVault string `json:"cronos_vault,omitempty"`
+	CronosAsset string `json:"cronos_asset,omitempty"`
+}
+
+// CronosEndpoints returns the genesis Cronos endpoints.
+func (g GenesisState) CronosEndpoints() CronosEndpoints {
+	return CronosEndpoints{Vault: g.CronosVault, Asset: g.CronosAsset}
 }
 
 // DailyUsage is the usage of the route's daily limit in one direction on one
@@ -90,7 +101,7 @@ func (g GenesisState) Validate() error {
 	if g.RouteConfig == nil {
 		if g.Paused || g.OutstandingAmount != "" || g.OutboundNonce != 0 || g.ControlNonce != 0 || len(g.ProcessedSourceDeposits) != 0 ||
 			g.SignerSetVersion != 0 || g.DailyUsage != nil || g.OutboundDailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 ||
-			len(g.ProcessedGuardianPauses) != 0 {
+			len(g.ProcessedGuardianPauses) != 0 || !g.CronosEndpoints().IsEmpty() {
 			return errors.New("bridge state requires a route configuration")
 		}
 		return nil
@@ -113,6 +124,9 @@ func (g GenesisState) Validate() error {
 		seen[canonical] = struct{}{}
 	}
 	if err := g.validateRecords(seen); err != nil {
+		return err
+	}
+	if err := g.CronosEndpoints().Validate(); err != nil {
 		return err
 	}
 	pauses := make(map[string]struct{}, len(g.ProcessedGuardianPauses))

@@ -42,3 +42,43 @@ func withEnabled(route bridgetypes.RouteConfig) bridgetypes.RouteConfig {
 	route.Enabled = true
 	return route
 }
+
+func TestBridgeHardeningV3SetsTheTestnetCronosEndpoints(t *testing.T) {
+	app, ctx, _ := upgradeTestApp(t)
+	route := bridgetypes.RouteConfig{
+		RouteID: testnetBridgeRouteID,
+		BridgeSigners: []string{
+			"0x00000000000000000000000000000000000000A1", "0x00000000000000000000000000000000000000A2", "0x00000000000000000000000000000000000000A3",
+		},
+		Guardian: "0x00000000000000000000000000000000000000B4", MaxTransferAmount: "10", DailyLimit: "100", MaxOutstandingAmount: "1000",
+		SourceChainID: bridgetypes.CronosTestnetChainID,
+	}
+	require.NoError(t, app.BridgeKeeper.SetRouteConfig(ctx, route))
+
+	// Another chain ID: nothing is written.
+	written, err := SetTestnetCronosEndpoints(ctx, app.BridgeKeeper)
+	require.NoError(t, err)
+	require.False(t, written)
+
+	testnet := ctx.WithChainID(testnetBridgeChainID)
+	written, err = SetTestnetCronosEndpoints(testnet, app.BridgeKeeper)
+	require.NoError(t, err)
+	require.True(t, written)
+	endpoints, err := app.BridgeKeeper.GetCronosEndpoints(testnet)
+	require.NoError(t, err)
+	require.Equal(t, bridgetypes.CronosEndpoints{Vault: testnetCronosBridgeVault, Asset: testnetCronosXTCToken}, endpoints)
+
+	// Idempotent.
+	written, err = SetTestnetCronosEndpoints(testnet, app.BridgeKeeper)
+	require.NoError(t, err)
+	require.False(t, written)
+
+	// A route that is not the deployed one gets nothing.
+	app2, ctx2, _ := upgradeTestApp(t)
+	other := route
+	other.RouteID = "cronos-testnet-xitcoin-testnet"
+	require.NoError(t, app2.BridgeKeeper.SetRouteConfig(ctx2, other))
+	written, err = SetTestnetCronosEndpoints(ctx2.WithChainID(testnetBridgeChainID), app2.BridgeKeeper)
+	require.NoError(t, err)
+	require.False(t, written)
+}

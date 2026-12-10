@@ -66,6 +66,9 @@ func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
 			}
 			k.setOutboundDailyUsage(ctx, config.RouteID, state.OutboundDailyUsage.UTCDay, used.BigInt())
 		}
+		if err := k.SetCronosEndpoints(ctx, state.CronosEndpoints()); err != nil {
+			panic(err)
+		}
 		for _, value := range state.ProcessedGuardianPauses {
 			id, _, err := types.ParseAttestationID(value)
 			if err != nil {
@@ -122,6 +125,11 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 	for _, id := range k.ProcessedGuardianPauses(ctx) {
 		genesis.ProcessedGuardianPauses = append(genesis.ProcessedGuardianPauses, types.HexID(id))
 	}
+	endpoints, err := k.GetCronosEndpoints(ctx)
+	if err != nil {
+		panic(err)
+	}
+	genesis.CronosVault, genesis.CronosAsset = endpoints.Vault, endpoints.Asset
 	genesis.SignerSetVersion = k.SignerSetVersion(ctx)
 	// The export context carries no block time, so the most recent bucket of
 	// each direction is exported: imported on the same UTC day it keeps

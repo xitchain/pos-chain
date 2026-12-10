@@ -1,4 +1,4 @@
-"""Tests for the gentx signature and post-quantum checks of verify-xitcoin-mainnet-genesis.py.
+"""Tests for the gentx signature, post-quantum and bridge checks of verify-xitcoin-mainnet-genesis.py.
 
 Run with `python3 -m unittest scripts/test_verify_xitcoin_mainnet_genesis.py`
 or `make test-scripts`.
@@ -58,9 +58,6 @@ class GentxSignatureTest(unittest.TestCase):
         tx["signatures"].append(tx["signatures"][0])
         self.rejected(tx, "one signature per signer")
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def pq_genesis(pub_key_types=("ml_dsa_65",), key_type=VERIFY.MLDSA65_PUBKEY, key_size=1952,
@@ -162,3 +159,36 @@ class IBCClosedTest(unittest.TestCase):
             genesis = closed_ibc_genesis()
             genesis["app_state"]["evm"]["params"]["active_static_precompiles"].append(address)
             self.rejected(genesis, "precompiles must be inactive")
+
+
+def bridge_genesis(**extra):
+    bridge = {
+        "paused": True, "outstanding_amount": "1000",
+        "route_config": {"enabled": False, "source_chain_id": "25", "max_outstanding_amount": "1000"},
+    }
+    bridge.update(extra)
+    return bridge
+
+
+class BridgeGenesisTest(unittest.TestCase):
+    def rejected(self, bridge, message):
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate_bridge(bridge, 1000)
+        self.assertIn(message, str(raised.exception))
+
+    def test_cronos_endpoints(self):
+        VERIFY.validate_bridge(bridge_genesis(), 1000)
+        VERIFY.validate_bridge(bridge_genesis(cronos_asset=VERIFY.CRONOS_XTC_CONTRACT,
+                                              cronos_vault="0x1c94273C0b199b139D82da3786C9eCbE189D5919"), 1000)
+        self.rejected(bridge_genesis(cronos_asset="0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c"), "Cronos XTC contract")
+        for vault in ("0x1234", " 0x1c94273C0b199b139D82da3786C9eCbE189D5919", "0x" + "0" * 40,
+                      "0x000000000000000000000000000000000000dEaD"):
+            self.rejected(bridge_genesis(cronos_vault=vault), "Cronos bridge vault")
+
+    def test_nothing_pre_consumed(self):
+        self.rejected(bridge_genesis(outbound_daily_usage={"utc_day": 1, "amount": "1"}), "daily usage")
+        self.rejected(bridge_genesis(processed_guardian_pauses=["0x" + "ab" * 32]), "guardian pauses")
+
+
+if __name__ == "__main__":
+    unittest.main()

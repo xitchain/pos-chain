@@ -3,6 +3,10 @@ package evmd
 import (
 	"context"
 
+	bridgekeeper "github.com/xitcoin-xtc/pos-chain/x/bridge/keeper"
+	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 )
@@ -15,11 +19,64 @@ import (
 //     see bridgekeeper.Keeper.MigrateSplitDailyUsage);
 //   - a guardian pause must expire within 24 hours of the block time, a pause
 //     of a route that is already paused succeeds and consumes its ID, and a
-//     pause reads only the route ID and guardian of the stored configuration.
+//     pause reads only the route ID and guardian of the stored configuration;
+//   - an outbound transfer to the Cronos bridge vault or to the Cronos XTC
+//     token contract (bridgetypes.CronosEndpoints) is refused. On
+//     xitcoin-testnet-v2-1 the handler stores the Cronos Testnet deployment
+//     (see SetTestnetCronosEndpoints).
 //
 // It adds or removes no store.
 const BridgeHardeningV3UpgradeName = "xitcoin-bridge-hardening-v3"
 
+// The Cronos Testnet (338) deployment of the xitcoin-testnet-v2-1 route
+// (contracts repository, deployments/cronos-testnet.json).
+const (
+	testnetBridgeChainID     = "xitcoin-testnet-v2-1"
+	testnetBridgeRouteID     = "0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9"
+	testnetCronosBridgeVault = "0x1c94273C0b199b139D82da3786C9eCbE189D5919"
+	testnetCronosXTCToken    = "0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c"
+)
+
 func (app EVMD) bridgeHardeningV3Handler(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
-	return app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
+	versions, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := SetTestnetCronosEndpoints(sdk.UnwrapSDKContext(ctx), app.BridgeKeeper); err != nil {
+		return nil, err
+	}
+	return versions, nil
+}
+
+// SetTestnetCronosEndpoints stores the Cronos Testnet vault and tXTC token as
+// the refused outbound destinations of the xitcoin-testnet-v2-1 route. It
+// writes nothing on another chain, without a valid route, when the route is
+// not the deployed route fed by Cronos Testnet, or when endpoints are already
+// stored, and reports whether it wrote them. Mainnet sets them in genesis
+// (cronos_vault, cronos_asset).
+func SetTestnetCronosEndpoints(ctx sdk.Context, bridge bridgekeeper.Keeper) (bool, error) {
+	if ctx.ChainID() != testnetBridgeChainID {
+		return false, nil
+	}
+	config, found, err := bridge.GetRouteConfig(ctx)
+	if err != nil || !found {
+		ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Error("bridge Cronos endpoints not set: no valid route", "error", err)
+		return false, nil
+	}
+	if config.RouteID != testnetBridgeRouteID || config.EffectiveSourceChainID(ctx.ChainID()) != bridgetypes.CronosTestnetChainID {
+		ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Error("bridge Cronos endpoints not set: unexpected route", "route_id", config.RouteID)
+		return false, nil
+	}
+	current, err := bridge.GetCronosEndpoints(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !current.IsEmpty() {
+		return false, nil
+	}
+	if err := bridge.SetCronosEndpoints(ctx, bridgetypes.CronosEndpoints{Vault: testnetCronosBridgeVault, Asset: testnetCronosXTCToken}); err != nil {
+		return false, err
+	}
+	ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Info("stored bridge Cronos endpoints", "vault", testnetCronosBridgeVault, "asset", testnetCronosXTCToken)
+	return true, nil
 }

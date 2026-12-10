@@ -39,6 +39,9 @@ var (
 	// holds the outbound (burn) usage of the daily limit, from the
 	// xitcoin-bridge-hardening-v3 upgrade.
 	KeyOutboundDailyUsagePrefix = []byte{0x0d}
+	// KeyCronosEndpoints holds the JSON-encoded CronosEndpoints (the Cronos
+	// vault and XTC token addresses refused as outbound destinations).
+	KeyCronosEndpoints = []byte{0x0e}
 )
 
 // AttestationRecordKey returns the store key of the record of an attestation.

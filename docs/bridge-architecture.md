@@ -31,7 +31,7 @@ Components: the `x/bridge` module on Xitcoin (this repository), `CronosBridgeVau
 ### Xitcoin to Cronos
 
 1. A holder submits `MsgInitiateOutboundTransfer(route_id, destination, amount)`.
-2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them), per-transfer and outbound daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
+2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them) and other than the route's Cronos endpoints (the vault itself and the Cronos XTC token contract, see [Cronos endpoints](#cronos-endpoints)), per-transfer and outbound daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
 3. Signers verify the finalized burn and sign the vault's EIP-712 `Release` for `sourceBurnId = request_id`.
 4. Anyone submits the release to the vault, which enforces its own replay protection and limits.
 
@@ -286,7 +286,7 @@ store value). An invalid account address is the SDK's
 | 4 | `ErrNonCanonicalAmount` | amount is not a canonical positive decimal | fix the request |
 | 5 | `ErrAmountOutOfRange` | amount exceeds 2^256-1 | fix the request |
 | 6 | `ErrInvalidAttestation` | invalid direction, source reference, nonce, destination or deadline | fix the request |
-| 7 | `ErrInvalidCronosDestination` | outbound destination is not an address the Cronos vault releases to | fix the request |
+| 7 | `ErrInvalidCronosDestination` | outbound destination is not an address the Cronos vault releases to (zero, `0x…dEaD`, the Cronos bridge vault or the Cronos XTC token contract) | fix the request |
 | 8 | `ErrInvalidXitcoinDestination` | inbound destination is not a Xitcoin account address | fix the request |
 | 9 | `ErrInvalidChainID` | chain ID is empty, too long, has a forbidden character or is not a canonical EVM chain ID | fix the request |
 | 10 | `ErrInvalidRouteConfig` | route configuration (signers, guardian, limits) is invalid. A stored route that fails validation makes every route transaction fail with the code of the failing field (3, 9 or 10) | fix the request, or the route needs repair |
@@ -327,6 +327,15 @@ The properties above are checked by Go native fuzz targets in `x/bridge/types/fu
 ## Route configuration fields
 
 `source_chain_id` is the EVM chain ID of the Cronos network feeding the route. It is stored explicitly at initialization: genesis may set it; `MsgInitializeRouteConfig` derives it from the Xitcoin chain ID (`25` for `xitcoin`, `338` otherwise). `update_route_config` preserves it. A configuration stored before this field existed uses the same derivation.
+
+## Cronos endpoints
+
+`CronosBridgeVault.release` reverts when the recipient is the vault itself (it checks the exact balance change of the recipient), and a release to the Cronos XTC token contract would lock the XTC in that contract for good. A burn to either address could therefore never be released. The module refuses both as outbound destinations, in any letter case, before it consumes a limit or burns anything (`ErrInvalidCronosDestination`, code 7).
+
+The two addresses (`types.CronosEndpoints`) are stored at bridge store key `0x0e` (JSON `{"vault":…,"asset":…}`) and exported in genesis as `cronos_vault` and `cronos_asset`. Each is optional, must be an exactly spelled EVM address other than zero and `0x…dEaD`, and the two must differ. They are deliberately not part of `RouteConfig`: the `update_route_config` payload hash is the SHA-256 of the JSON route configuration, and adding a field there would change what the signers approve and break signing tools and approvals prepared for the current format. No message can change them; they are set by genesis or by a chain upgrade (a redeployed vault needs a chain upgrade anyway, since the relayer and signers pin the vault too).
+
+- `xitcoin-testnet-v2-1`: the `xitcoin-bridge-hardening-v3` upgrade stores the Cronos Testnet deployment (`contracts` repository, `deployments/cronos-testnet.json`): vault `0x1c94273C0b199b139D82da3786C9eCbE189D5919`, tXTC token `0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c`, only if the stored route is `0x21121c16…5cd9` fed by Cronos chain `338` and no endpoints are stored yet.
+- Mainnet: the genesis should set `cronos_asset` to the Cronos XTC contract `0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991` and `cronos_vault` to the mainnet vault once it is deployed. `scripts/verify-xitcoin-mainnet-genesis.py` accepts them only with these values (any well-formed vault address).
 
 ## Upgrade notes (v1 to v2, state-breaking)
 
