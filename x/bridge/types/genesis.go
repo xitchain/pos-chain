@@ -43,7 +43,10 @@ func UTCDay(unixTime int64) uint64 {
 // and import on the same UTC day does not reset either daily limit. A genesis
 // exported before the xitcoin-bridge-hardening-v3 upgrade has only
 // DailyUsage, which then counted both directions; it is imported as the
-// inbound usage.
+// inbound usage and also as the outbound usage of that day, as the store
+// migration does. An export from this version always carries
+// OutboundDailyUsage with DailyUsage, with amount "0" when nothing was burned
+// on that day.
 // AttestationRecords and OutboundTransfers are the processing records that
 // the queries return; every attestation record must belong to a listed
 // processed source deposit. Records of the current signer set version must
@@ -140,12 +143,16 @@ func (g GenesisState) Validate() error {
 		}
 		pauses[canonical] = struct{}{}
 	}
-	for _, usage := range []*DailyUsage{g.DailyUsage, g.OutboundDailyUsage} {
-		if usage == nil {
-			continue
-		}
-		if _, err := ParseAmount(usage.Amount); err != nil {
+	if g.DailyUsage != nil {
+		if _, err := ParseAmount(g.DailyUsage.Amount); err != nil {
 			return errors.New("bridge daily usage amount must be a canonical positive decimal integer")
+		}
+	}
+	// outbound_daily_usage may be "0": an export records that nothing was
+	// burned on the day of daily_usage.
+	if g.OutboundDailyUsage != nil {
+		if _, err := ParseNonNegativeAmount(g.OutboundDailyUsage.Amount); err != nil {
+			return errors.New("bridge outbound daily usage amount must be a canonical decimal integer")
 		}
 	}
 	if g.OutstandingAmount == "" {

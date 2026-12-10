@@ -3,11 +3,15 @@ package keeper
 import (
 	"errors"
 	"math/big"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 
+	sdkmath "cosmossdk.io/math"
+
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
@@ -102,7 +106,7 @@ func TestMigrateSplitDailyUsage(t *testing.T) {
 
 func TestGenesisRejectsInvalidOutboundDailyUsage(t *testing.T) {
 	config := keeperRouteConfig()
-	for name, usage := range map[string]types.DailyUsage{"zero": {UTCDay: 1, Amount: "0"}, "non canonical": {UTCDay: 1, Amount: "010"}} {
+	for name, usage := range map[string]types.DailyUsage{"padded zero": {UTCDay: 1, Amount: "00"}, "negative": {UTCDay: 1, Amount: "-1"}, "non canonical": {UTCDay: 1, Amount: "010"}} {
 		state := types.GenesisState{RouteConfig: &config, OutboundDailyUsage: &usage}
 		if err := state.Validate(); err == nil {
 			t.Fatalf("%s outbound usage accepted", name)
@@ -114,5 +118,56 @@ func TestGenesisRejectsInvalidOutboundDailyUsage(t *testing.T) {
 	}
 	if err := (types.GenesisState{OutboundDailyUsage: &types.DailyUsage{UTCDay: 1, Amount: "1"}}).Validate(); err == nil {
 		t.Fatal("outbound usage without a route accepted")
+	}
+}
+
+// Review finding: a genesis exported before the split (only the combined
+// daily_usage) gave the outbound direction its full limit again when imported
+// on the same day. The import now copies it into the outbound bucket, as the
+// store migration does.
+func TestPreSplitGenesisImportCountsTheCombinedUsageForBothDirections(t *testing.T) {
+	f := newQueryFixture(t)
+	day := UTCDay(f.ctx.BlockTime().Unix())
+	legacy := types.GenesisState{RouteConfig: &f.config, OutstandingAmount: "300", DailyUsage: &types.DailyUsage{UTCDay: day, Amount: "150"}}
+	if err := legacy.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	key := storetypes.NewKVStoreKey(types.StoreKey)
+	ctx := testContext(key, storetypes.NewTransientStoreKey("bridge_legacy_genesis_import")).WithBlockTime(f.ctx.BlockTime())
+	k := NewKeeper(key)
+	k.InitGenesis(ctx, legacy)
+	if in, out := k.DailyUsage(ctx, liveRouteID), k.OutboundDailyUsage(ctx, liveRouteID); in.Int64() != 150 || out.Int64() != 150 {
+		t.Fatalf("after a pre-split import: inbound %s, outbound %s", in, out)
+	}
+	if err := k.checkAndRecordLimits(ctx, f.config, sdkmath.NewInt(1), outboundDailyUsagePrefix); !errors.Is(err, ErrDailyLimitExceeded) {
+		t.Fatalf("burn beyond the combined usage of the day: %v", err)
+	}
+}
+
+// An export of this version with mints but no burn on the day carries
+// outbound_daily_usage "0", so its import does not copy the inbound usage to
+// the outbound bucket, and a second export is identical.
+func TestExportWithoutBurnsKeepsTheOutboundLimit(t *testing.T) {
+	f := newQueryFixture(t)
+	if _, err := f.msgs.SubmitAttestation(f.ctx, f.submission(t, 0xc1, "60", f.keys[0], f.keys[1])); err != nil {
+		t.Fatal(err)
+	}
+	exported := f.keeper.ExportGenesis(f.ctx)
+	day := UTCDay(f.ctx.BlockTime().Unix())
+	if exported.OutboundDailyUsage == nil || *exported.OutboundDailyUsage != (types.DailyUsage{UTCDay: day, Amount: "0"}) {
+		t.Fatalf("exported outbound usage %+v", exported.OutboundDailyUsage)
+	}
+	if err := exported.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	key := storetypes.NewKVStoreKey(types.StoreKey)
+	ctx := testContext(key, storetypes.NewTransientStoreKey("bridge_no_burn_import")).WithBlockTime(f.ctx.BlockTime())
+	k := NewKeeper(key)
+	k.InitGenesis(ctx, exported)
+	if in, out := k.DailyUsage(ctx, liveRouteID), k.OutboundDailyUsage(ctx, liveRouteID); in.Int64() != 60 || out.Sign() != 0 {
+		t.Fatalf("after the import: inbound %s, outbound %s", in, out)
+	}
+	if again := k.ExportGenesis(ctx); !reflect.DeepEqual(again.OutboundDailyUsage, exported.OutboundDailyUsage) || !reflect.DeepEqual(again.DailyUsage, exported.DailyUsage) {
+		t.Fatalf("re-export changed the usage: %+v %+v", again.DailyUsage, again.OutboundDailyUsage)
 	}
 }
