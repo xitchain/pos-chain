@@ -337,6 +337,10 @@ The two addresses (`types.CronosEndpoints`) are stored at bridge store key `0x0e
 - `xitcoin-testnet-v2-1`: the `xitcoin-bridge-hardening-v3` upgrade stores the Cronos Testnet deployment (`contracts` repository, `deployments/cronos-testnet.json`): vault `0x1c94273C0b199b139D82da3786C9eCbE189D5919`, tXTC token `0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c`, only if the stored route is `0x21121c16…5cd9` fed by Cronos chain `338` and no endpoints are stored yet.
 - Mainnet: the genesis should set `cronos_asset` to the Cronos XTC contract `0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991` and `cronos_vault` to the mainnet vault once it is deployed. `scripts/verify-xitcoin-mainnet-genesis.py` accepts them only with these values (any well-formed vault address).
 
+## Upgrade notes (xitcoin-bridge-hardening-v3, state-breaking)
+
+Separate daily buckets per direction, refused Cronos endpoints, bounded and replay-safe guardian pauses, and a guardian pause that no longer depends on the full configuration validation. No signed format changes. x/bridge consensus version 1 to 2; see [the migration note](migrations/xitcoin-bridge-hardening-v3.md) for the store migration, the testnet endpoints and the client changes.
+
 ## Upgrade notes (v1 to v2, state-breaking)
 
 This version changes the signed formats and state layout:
