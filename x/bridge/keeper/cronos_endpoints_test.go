@@ -42,6 +42,10 @@ func TestOutboundToTheCronosVaultOrAssetIsRefusedBeforeBurning(t *testing.T) {
 		if !errors.Is(err, types.ErrInvalidCronosDestination) {
 			t.Fatalf("burn to %s: %v", destination, err)
 		}
+		// Code 7's message covers every refused address, not only zero and dead.
+		if !strings.Contains(err.Error(), "invalid Cronos destination: the vault cannot pay this address") || strings.Contains(err.Error(), "zero or dead") {
+			t.Fatalf("burn to %s: misleading error %q", destination, err)
+		}
 		if bank.burned != nil || f.keeper.OutstandingAmount(f.ctx).Int64() != 60 || f.keeper.OutboundDailyUsage(f.ctx, liveRouteID).Sign() != 0 {
 			t.Fatalf("refused burn to %s changed state: burned %v, outstanding %s", destination, bank.burned, f.keeper.OutstandingAmount(f.ctx))
 		}
