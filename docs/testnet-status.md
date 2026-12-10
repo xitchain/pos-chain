@@ -65,11 +65,20 @@ No bridge route configuration exists in this genesis. The administrative authori
 | Heights | Application version | Source |
 | --- | --- | --- |
 | 1 to 1,455,999 | `0.1.0-testnet.4-8-g743e086` | revision `743e086` (pull request #58) |
-| from 1,456,000 | `0.1.0-testnet.5` | tag `v0.1.0-testnet.5`, revision `1924dad` |
+| 1,456,000 to 1,663,467 | `0.1.0-testnet.5` | tag `v0.1.0-testnet.5`, revision `1924dad` |
+| 1,663,468 to 1,663,767 | `0.1.0-testnet.6` | tag `v0.1.0-testnet.6`, revision `1469ba2` |
+| from 1,663,768 | `0.1.0-testnet.7` | tag `v0.1.0-testnet.7`, revision `ff99fc8` |
 
 On 2026-11-27 the network applied the coordinated upgrade `xitcoin-security-hardening-v1` at height 1,456,000 (plan submitted by the administrative multisig in transaction `F438B892711526517B58DBD8FEB3CF594EC935B50A5D38B69DF3AA7B6494C0DD`). The release binary is the `v0.1.0-testnet.5` prerelease of this repository (`xitcoind` SHA-256 `1d2f14287c6690477e6a54e95a883e460c311dd99579c108dd2cabea979b3238`). After the upgrade the four validators sign blocks again, the public endpoints, explorers and faucet answer, and the bridge route is still disabled and paused.
 
-A node that synchronizes from genesis runs `0.1.0-testnet.4-8-g743e086` until it halts at height 1,456,000, then continues with `0.1.0-testnet.5`. Each release must run only for its own height range: a later binary does not execute earlier blocks correctly (the `xitcoin-security-hardening-v2` binary rejects the 65-byte signatures of the genesis transactions at `InitChain`), so never start a node from genesis with the newest binary; use cosmovisor or switch binaries at each upgrade height. A production release still requires its own reproducible build, published checksums and independent acceptance record.
+On 2026-12-10 the network applied two further coordinated upgrades, both submitted by the administrative multisig:
+
+- `xitcoin-security-hardening-v2` at height 1,663,468 (transaction `685E6171DD91127C503E8E4CDE1F97FFB63DC5BB4308884363D5251E3C389BD9`), release `v0.1.0-testnet.6` (`xitcoind` SHA-256 `b5c2f81368b0b19ea1dd31098e367b8fd5e5e4756c51badc66e425de878b9fbe`);
+- `xitcoin-sdk-v0.55` at height 1,663,768 (transaction `9206D6BE24F1D6AB7ACF2809621568655F7B39D294273F4195FF6E15FA20B48D`), release `v0.1.0-testnet.7` (`xitcoind` SHA-256 `3335d476909b1d35aaea63b89d834e75aab42e57fee8d4acdc261ff252d48585`), which moves the network to Cosmos SDK v0.55 and CometBFT v0.40.
+
+All five hosts switched binaries automatically at each upgrade height, with no halt beyond the upgrade blocks. After the second upgrade the four validators sign blocks, none is jailed, the public RPC, API, EVM RPC, explorers and faucet answer, and the bridge route is still disabled and paused. The running network keeps its Ed25519 validator consensus keys; ML-DSA-65 validator keys require a new genesis and are planned for mainnet.
+
+A node that synchronizes from genesis runs `0.1.0-testnet.4-8-g743e086` until it halts at height 1,456,000, then `0.1.0-testnet.5` until height 1,663,468, then `0.1.0-testnet.6` until height 1,663,768, then continues with `0.1.0-testnet.7`. Each release must run only for its own height range: a later binary does not execute earlier blocks correctly (the `xitcoin-security-hardening-v2` binary rejects the 65-byte signatures of the genesis transactions at `InitChain`), so never start a node from genesis with the newest binary; use cosmovisor or switch binaries at each upgrade height. A production release still requires its own reproducible build, published checksums and independent acceptance record.
 
 No production key, mnemonic, password, node key, validator private key or private backup is stored in this repository. Testnet and mainnet must use independent keys, genesis files, state and operational directories.
 
