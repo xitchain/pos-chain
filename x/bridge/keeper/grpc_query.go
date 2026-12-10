@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"errors"
+	"math/big"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -152,11 +153,23 @@ func (q queryServer) Outstanding(goCtx context.Context, req *types.QueryOutstand
 	}, nil
 }
 
+// DailyUsage answers with the inbound (mint) bucket.
 func (q queryServer) DailyUsage(goCtx context.Context, req *types.QueryDailyUsageRequest) (*types.QueryDailyUsageResponse, error) {
 	if req == nil {
 		return nil, errEmptyRequest
 	}
-	ctx := sdk.UnwrapSDKContext(goCtx)
+	return q.dailyUsage(sdk.UnwrapSDKContext(goCtx), q.keeper.DailyUsage)
+}
+
+// OutboundDailyUsage answers with the outbound (burn) bucket.
+func (q queryServer) OutboundDailyUsage(goCtx context.Context, req *types.QueryOutboundDailyUsageRequest) (*types.QueryDailyUsageResponse, error) {
+	if req == nil {
+		return nil, errEmptyRequest
+	}
+	return q.dailyUsage(sdk.UnwrapSDKContext(goCtx), q.keeper.OutboundDailyUsage)
+}
+
+func (q queryServer) dailyUsage(ctx sdk.Context, usage func(sdk.Context, string) *big.Int) (*types.QueryDailyUsageResponse, error) {
 	config, err := q.configuredRoute(ctx)
 	if err != nil {
 		return nil, err
@@ -169,7 +182,7 @@ func (q queryServer) DailyUsage(goCtx context.Context, req *types.QueryDailyUsag
 	if blockTime.Unix() <= 0 {
 		return nil, status.Error(codes.FailedPrecondition, "the queried block has no block time")
 	}
-	used := sdkmath.NewIntFromBigInt(q.keeper.DailyUsage(ctx, config.RouteID))
+	used := sdkmath.NewIntFromBigInt(usage(ctx, config.RouteID))
 	return &types.QueryDailyUsageResponse{
 		RouteId:         config.RouteID,
 		UtcDay:          UTCDay(blockTime.Unix()),

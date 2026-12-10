@@ -22,7 +22,9 @@ import (
 	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 )
 
-const consensusVersion = 1
+// consensusVersion 2 (xitcoin-bridge-hardening-v3): separate inbound and
+// outbound daily buckets, see keeper.Migrate1to2.
+const consensusVersion = 2
 
 var (
 	_ module.AppModule      = AppModule{}
@@ -75,6 +77,9 @@ func (AppModule) Name() string { return types.ModuleName }
 func (am AppModule) RegisterServices(cfg module.Configurator) {
 	types.RegisterQueryServer(cfg.QueryServer(), keeper.NewQueryServer(am.keeper))
 	types.RegisterMsgServer(cfg.MsgServer(), keeper.NewMsgServer(am.keeper))
+	if err := cfg.RegisterMigration(types.ModuleName, 1, am.keeper.Migrate1to2); err != nil {
+		panic(fmt.Sprintf("failed to register %s migration: %s", types.ModuleName, err))
+	}
 }
 func (am AppModule) InitGenesis(ctx sdk.Context, _ codec.JSONCodec, data json.RawMessage) []abci.ValidatorUpdate {
 	var state types.GenesisState

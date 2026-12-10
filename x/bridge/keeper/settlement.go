@@ -95,7 +95,7 @@ func (k Keeper) InitiateOutboundTransfer(ctx sdk.Context, config types.RouteConf
 	if err != nil {
 		return [32]byte{}, 0, err
 	}
-	if err := k.checkAndRecordLimits(ctx, config, amount); err != nil {
+	if err := k.checkAndRecordLimits(ctx, config, amount, outboundDailyUsagePrefix); err != nil {
 		return [32]byte{}, 0, err
 	}
 	outstanding := k.OutstandingAmount(ctx)

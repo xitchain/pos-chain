@@ -59,6 +59,13 @@ func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
 			}
 			k.setDailyUsage(ctx, config.RouteID, state.DailyUsage.UTCDay, used.BigInt())
 		}
+		if state.OutboundDailyUsage != nil {
+			used, err := types.ParseAmount(state.OutboundDailyUsage.Amount)
+			if err != nil {
+				panic("invalid bridge outbound daily usage amount")
+			}
+			k.setOutboundDailyUsage(ctx, config.RouteID, state.OutboundDailyUsage.UTCDay, used.BigInt())
+		}
 		for _, value := range state.ProcessedGuardianPauses {
 			id, _, err := types.ParseAttestationID(value)
 			if err != nil {
@@ -116,11 +123,14 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 		genesis.ProcessedGuardianPauses = append(genesis.ProcessedGuardianPauses, types.HexID(id))
 	}
 	genesis.SignerSetVersion = k.SignerSetVersion(ctx)
-	// The export context carries no block time, so the most recent bucket is
-	// exported: imported on the same UTC day it keeps counting against the
-	// daily limit; on a later day its key is never read.
+	// The export context carries no block time, so the most recent bucket of
+	// each direction is exported: imported on the same UTC day it keeps
+	// counting against the daily limit; on a later day its key is never read.
 	if day, used, found := k.LatestDailyUsage(ctx, config.RouteID); found {
 		genesis.DailyUsage = &types.DailyUsage{UTCDay: day, Amount: used.String()}
+	}
+	if day, used, found := k.LatestOutboundDailyUsage(ctx, config.RouteID); found {
+		genesis.OutboundDailyUsage = &types.DailyUsage{UTCDay: day, Amount: used.String()}
 	}
 	if genesis.AttestationRecords, err = k.AttestationRecords(ctx); err != nil {
 		panic(err)

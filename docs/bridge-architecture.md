@@ -26,12 +26,12 @@ Components: the `x/bridge` module on Xitcoin (this repository), `CronosBridgeVau
 2. The relayer waits for the configured confirmation depth and builds an approval request for that deposit.
 3. Each signer service independently re-checks the finalized deposit and signs the attestation digest (two of three signatures are needed).
 4. Anyone submits `MsgSubmitAttestation` with the attestation fields and two signatures.
-5. The module checks, in order: route configured, route ID, route enabled and not paused, deadline against block time, source chain ID equals the route's `source_chain_id`, two distinct configured signers over the network-specific digest, source deposit not processed before, per-transfer and daily limits, recipient is not a blocked module account, outstanding limit and XTC maximum supply. It then records the replay key, mints native XTC to the recipient and increases `outstanding_amount`. Any failure reverts the whole transaction.
+5. The module checks, in order: route configured, route ID, route enabled and not paused, deadline against block time, source chain ID equals the route's `source_chain_id`, two distinct configured signers over the network-specific digest, source deposit not processed before, per-transfer and inbound daily limits, recipient is not a blocked module account, outstanding limit and XTC maximum supply. It then records the replay key, mints native XTC to the recipient and increases `outstanding_amount`. Any failure reverts the whole transaction.
 
 ### Xitcoin to Cronos
 
 1. A holder submits `MsgInitiateOutboundTransfer(route_id, destination, amount)`.
-2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them), per-transfer and daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
+2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them), per-transfer and outbound daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
 3. Signers verify the finalized burn and sign the vault's EIP-712 `Release` for `sourceBurnId = request_id`.
 4. Anyone submits the release to the vault, which enforces its own replay protection and limits.
 
@@ -76,7 +76,7 @@ The signer set has no timelock or separate key for raising limits; options are p
 On Xitcoin (`RouteConfig`, all amounts in `axtc`):
 
 - `max_transfer_amount`: maximum amount of one inbound mint or one outbound burn;
-- `daily_limit`: one bucket per route per UTC day of block time, shared by inbound mints and outbound burns;
+- `daily_limit`: per route and per UTC day of block time, inbound mints and outbound burns each have their own bucket, each limited by `daily_limit` (so up to `daily_limit` can be minted and up to `daily_limit` burned on one day). Transfers in one direction therefore never consume the other direction's limit: before the `xitcoin-bridge-hardening-v3` upgrade one bucket was shared, and anyone with enough capital could exhaust it every day and block the other direction. The inbound bucket is store key `0x03 || sha256(route_id) || day`, the outbound bucket `0x0d || sha256(route_id) || day`; genesis exports them as `daily_usage` and `outbound_daily_usage`. A genesis exported before the upgrade has only `daily_usage`, which then counted both directions; it is imported as the inbound usage. The upgrade's migration (x/bridge consensus version 1 to 2) keeps the shared bucket as the inbound usage and copies the bucket of the upgrade day into the outbound bucket, so on that day each direction starts from the combined usage and none can exceed its limit;
 - `max_outstanding_amount`: an inbound mint is rejected if `outstanding_amount` would exceed it;
 - the XTC maximum supply, enforced on every mint;
 - an outbound burn cannot exceed `outstanding_amount`;
@@ -111,7 +111,8 @@ Typed gRPC queries (`proto/cosmos/evm/bridge/v1/query.proto`), each with a gRPC-
 | `Params` | `/xitcoin/bridge/v1/params` | `params` | authority, native denom, maximum supply, 2-of-3 policy, chain ID and the three signing domains |
 | `Route` | `/xitcoin/bridge/v1/routes/{route_id}` | `route-config ROUTE_ID` | configuration, `paused`, `signer_set_version`, control and outbound nonces; `route_id` is the stored ID (on `xitcoin-testnet-v2-1` the Cronos bytes32 `0x21121c16…5cd9`), anything else is 404 |
 | `Outstanding` | `/xitcoin/bridge/v1/outstanding` | `outstanding` | `outstanding_amount`, `max_outstanding_amount`, `remaining_amount` |
-| `DailyUsage` | `/xitcoin/bridge/v1/daily_usage` | `daily-usage` | usage of the daily limit on the UTC day of the queried block (`utc_day`, `utc_date`, `used_amount`, `remaining_amount`) |
+| `DailyUsage` | `/xitcoin/bridge/v1/daily_usage` | `daily-usage` | inbound (mint) usage of the daily limit on the UTC day of the queried block (`utc_day`, `utc_date`, `used_amount`, `remaining_amount`). The fields are unchanged; before `xitcoin-bridge-hardening-v3` `used_amount` was the sum of mints and burns |
+| `OutboundDailyUsage` | `/xitcoin/bridge/v1/outbound_daily_usage` | `outbound-daily-usage` | outbound (burn) usage of the daily limit, same response fields as `DailyUsage` |
 | `Attestation` | `/xitcoin/bridge/v1/attestations/{attestation_id}` | `attestation ATTESTATION_ID` | `status` and, when processed, the record described below |
 | `SourceDeposit` | `/xitcoin/bridge/v1/source_deposits/{source_chain_id}/{source_ref}` | `source-deposit SOURCE_CHAIN_ID SOURCE_REF` | the `Attestation` answer for the replay key of a Cronos `depositId` |
 | `OutboundTransfer` | `/xitcoin/bridge/v1/outbound_transfers/{request_id}` | `outbound-transfer REQUEST_ID` | the burn: sender, EIP-55 destination, amount, nonce, `height`, `tx_hash`; 404 if none is recorded (see below: a 404 does not prove that nothing was burned) |
@@ -211,7 +212,7 @@ IDs are accepted as 32 hexadecimal bytes with or without `0x`, in any case, and 
 }
 ```
 
-`GET /xitcoin/bridge/v1/daily_usage` (the bucket of the next block can be a later UTC day):
+`GET /xitcoin/bridge/v1/daily_usage` (inbound mints; the bucket of the next block can be a later UTC day; `/xitcoin/bridge/v1/outbound_daily_usage` answers in the same format for burns):
 
 ```json
 {
@@ -306,7 +307,7 @@ store value). An invalid account address is the SDK's
 | 25 | `ErrSettlementDirection` | the attestation is not an inbound Cronos transfer | fix the request |
 | 26 | `ErrBlockedDestination` | the destination is a blocked module account | fix the request |
 | 27 | `ErrTransferLimitExceeded` | amount above `max_transfer_amount` | split or wait for a limit change |
-| 28 | `ErrDailyLimitExceeded` | amount above what remains of `daily_limit` today (UTC) | retry the next UTC day |
+| 28 | `ErrDailyLimitExceeded` | amount above what remains of `daily_limit` today (UTC) in the transfer's direction | retry the next UTC day |
 | 29 | `ErrOutstandingLimitExceeded` | mint above `max_outstanding_amount` | wait for burns or a limit change |
 | 30 | `ErrInsufficientOutstanding` | burn above the outstanding bridged amount | lower the amount |
 | 31 | `ErrMaximumSupplyExceeded` | mint above the XTC maximum supply | report |

@@ -34,10 +34,20 @@ service Query {
     option (google.api.http).get = "/xitcoin/bridge/v1/outstanding";
   }
 
-  // DailyUsage returns the route's usage of the daily limit for the UTC day
-  // of the queried block.
+  // DailyUsage returns the route's inbound (mint) usage of the daily limit
+  // for the UTC day of the queried block. Before the
+  // xitcoin-bridge-hardening-v3 upgrade it returned the usage shared by mints
+  // and burns; the response fields are unchanged.
   rpc DailyUsage(QueryDailyUsageRequest) returns (QueryDailyUsageResponse) {
     option (google.api.http).get = "/xitcoin/bridge/v1/daily_usage";
+  }
+
+  // OutboundDailyUsage returns the route's outbound (burn) usage of the daily
+  // limit for the UTC day of the queried block, in the DailyUsage response
+  // format.
+  rpc OutboundDailyUsage(QueryOutboundDailyUsageRequest)
+      returns (QueryDailyUsageResponse) {
+    option (google.api.http).get = "/xitcoin/bridge/v1/outbound_daily_usage";
   }
 
   // Attestation returns whether an attestation ID (source-deposit replay key)
@@ -149,6 +159,8 @@ message QueryOutstandingResponse {
 
 message QueryDailyUsageRequest {}
 
+message QueryOutboundDailyUsageRequest {}
+
 message QueryDailyUsageResponse {
   string route_id = 1;
   // utc_day is the number of whole days between 1970-01-01T00:00:00Z and the
@@ -156,8 +168,11 @@ message QueryDailyUsageResponse {
   uint64 utc_day = 2;
   // utc_date is utc_day as YYYY-MM-DD.
   string utc_date = 3;
-  // used_amount is the sum of inbound mints and outbound burns of that UTC
-  // day, in atomic units.
+  // used_amount is the sum of the inbound mints (DailyUsage) or of the
+  // outbound burns (OutboundDailyUsage) of that UTC day, in atomic units.
+  // Each direction has its own bucket limited by daily_limit. Before the
+  // xitcoin-bridge-hardening-v3 upgrade DailyUsage returned the sum of both
+  // directions.
   string used_amount = 4;
   string daily_limit = 5;
   // remaining_amount is daily_limit - used_amount, or 0 when the limit was

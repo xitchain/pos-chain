@@ -12,7 +12,7 @@ func TestQueryCmdIncludesStoreQueries(t *testing.T) {
 	cmd := GetQueryCmd()
 	for _, name := range []string{
 		"attestation-status", "route", "source-deposit-key",
-		"params", "route-config", "outstanding", "daily-usage", "attestation", "source-deposit", "outbound-transfer",
+		"params", "route-config", "outstanding", "daily-usage", "outbound-daily-usage", "attestation", "source-deposit", "outbound-transfer",
 	} {
 		child, _, err := cmd.Find([]string{name})
 		if err != nil || child == cmd || child.Name() != name {

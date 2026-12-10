@@ -108,11 +108,11 @@ func (k Keeper) pauseRoute(ctx sdk.Context, config types.RouteConfig, action typ
 	return alreadyPaused, nil
 }
 
-// guardianPauseConfig reads the stored route configuration for a guardian
+// unvalidatedRouteConfig reads the stored route configuration for a guardian
 // pause. Unlike GetRouteConfig it does not apply the full configuration
 // validation: a pause needs only the route ID and the guardian, which
 // PauseRoute checks.
-func (k Keeper) guardianPauseConfig(ctx sdk.Context) (types.RouteConfig, bool, error) {
+func (k Keeper) unvalidatedRouteConfig(ctx sdk.Context) (types.RouteConfig, bool, error) {
 	value := ctx.KVStore(k.storeKey).Get(routeConfigKey)
 	if len(value) == 0 {
 		return types.RouteConfig{}, false, nil

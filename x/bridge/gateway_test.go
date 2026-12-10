@@ -114,7 +114,8 @@ func newGatewayFixture(t *testing.T) gatewayFixture {
 		OutstandingAmount:       "35",
 		OutboundNonce:           1,
 		ProcessedSourceDeposits: []string{record.AttestationId, types.HexID(legacy)},
-		DailyUsage:              &types.DailyUsage{UTCDay: 20833, Amount: "85"},
+		DailyUsage:              &types.DailyUsage{UTCDay: 20833, Amount: "60"},
+		OutboundDailyUsage:      &types.DailyUsage{UTCDay: 20833, Amount: "25"},
 		AttestationRecords:      []types.AttestationRecord{record},
 		OutboundTransfers:       []types.OutboundTransferRecord{transfer},
 	}
@@ -201,8 +202,14 @@ func TestGatewayRoutesServeEveryBridgeQuery(t *testing.T) {
 	usage := f.getOK(t, "/xitcoin/bridge/v1/daily_usage")
 	expect(t, usage, "20833", "utc_day")
 	expect(t, usage, "2027-01-15", "utc_date")
-	expect(t, usage, "85", "used_amount")
-	expect(t, usage, "65", "remaining_amount")
+	expect(t, usage, "60", "used_amount")
+	expect(t, usage, "90", "remaining_amount")
+
+	outboundUsage := f.getOK(t, "/xitcoin/bridge/v1/outbound_daily_usage")
+	expect(t, outboundUsage, "20833", "utc_day")
+	expect(t, outboundUsage, "25", "used_amount")
+	expect(t, outboundUsage, "150", "daily_limit")
+	expect(t, outboundUsage, "125", "remaining_amount")
 
 	attestation := f.getOK(t, "/xitcoin/bridge/v1/attestations/"+f.record.AttestationId)
 	expect(t, attestation, "ATTESTATION_STATE_PROCESSED", "status")

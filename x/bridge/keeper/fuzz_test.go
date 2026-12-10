@@ -77,7 +77,8 @@ type bridgeHarness struct {
 	// Model, maintained from the operations that succeeded.
 	minted, burned *big.Int
 	mints          map[[32]byte]int
-	dailyUsage     map[int64]*big.Int
+	dailyUsage     map[int64]*big.Int // inbound mints per UTC day
+	outboundUsage  map[int64]*big.Int // outbound burns per UTC day
 	controlNonce   uint64
 	pauseNonce     uint64
 	usedPauses     []*types.MsgEmergencyPauseRoute
@@ -126,7 +127,7 @@ func newBridgeHarness(tb testing.TB) *bridgeHarness {
 	h := &bridgeHarness{
 		t: tb, ctx: ctx, bank: bank,
 		outsider: deterministicKey(tb, "outsider"), guardian: deterministicKey(tb, "guardian"),
-		minted: new(big.Int), burned: new(big.Int), mints: map[[32]byte]int{}, dailyUsage: map[int64]*big.Int{},
+		minted: new(big.Int), burned: new(big.Int), mints: map[[32]byte]int{}, dailyUsage: map[int64]*big.Int{}, outboundUsage: map[int64]*big.Int{},
 	}
 	for i := 0; i < 3; i++ {
 		h.signers = append(h.signers, deterministicKey(tb, fmt.Sprintf("signer-%d", i)))
@@ -194,6 +195,13 @@ func (h *bridgeHarness) balance(address sdk.AccAddress) *big.Int {
 
 func (h *bridgeHarness) usage(day int64) *big.Int {
 	if usage, ok := h.dailyUsage[day]; ok {
+		return usage
+	}
+	return new(big.Int)
+}
+
+func (h *bridgeHarness) outUsage(day int64) *big.Int {
+	if usage, ok := h.outboundUsage[day]; ok {
 		return usage
 	}
 	return new(big.Int)
@@ -275,24 +283,25 @@ func (h *bridgeHarness) twoSigners(choice byte) []*ecdsa.PrivateKey {
 
 // snapshot is everything an operation may change.
 type snapshot struct {
-	supply, outstanding, usage *big.Int
-	paused, enabled            bool
-	controlNonce               uint64
-	config                     types.RouteConfig
+	supply, outstanding, usage, outUsage *big.Int
+	paused, enabled                      bool
+	controlNonce                         uint64
+	config                               types.RouteConfig
 }
 
 func (h *bridgeHarness) snapshot() snapshot {
 	config := h.config()
 	return snapshot{
 		supply: h.supply(), outstanding: h.keeper.OutstandingAmount(h.ctx).BigInt(), usage: h.keeper.DailyUsage(h.ctx, config.RouteID),
-		paused: h.paused(), enabled: config.Enabled, controlNonce: h.keeper.ControlNonce(h.ctx), config: config,
+		outUsage: h.keeper.OutboundDailyUsage(h.ctx, config.RouteID),
+		paused:   h.paused(), enabled: config.Enabled, controlNonce: h.keeper.ControlNonce(h.ctx), config: config,
 	}
 }
 
 func (h *bridgeHarness) requireUnchanged(name string, before snapshot) {
 	h.t.Helper()
 	after := h.snapshot()
-	if before.supply.Cmp(after.supply) != 0 || before.outstanding.Cmp(after.outstanding) != 0 || before.usage.Cmp(after.usage) != 0 ||
+	if before.supply.Cmp(after.supply) != 0 || before.outstanding.Cmp(after.outstanding) != 0 || before.usage.Cmp(after.usage) != 0 || before.outUsage.Cmp(after.outUsage) != 0 ||
 		before.paused != after.paused || before.controlNonce != after.controlNonce {
 		h.t.Fatalf("%s failed but changed state: %+v -> %+v", name, before, after)
 	}
@@ -323,12 +332,18 @@ func (h *bridgeHarness) checkInvariants(step int, name string, before snapshot) 
 		fail("supply %s exceeds the maximum supply %d", after.supply, harnessMaxSupply)
 	}
 	if after.usage.Cmp(h.usage(h.day())) != 0 {
-		fail("daily usage %s != accepted transfers of the UTC day %s", after.usage, h.usage(h.day()))
+		fail("inbound daily usage %s != accepted mints of the UTC day %s", after.usage, h.usage(h.day()))
 	}
-	// Transfers never push the usage of a UTC day beyond the limit in
-	// force when they were accepted.
+	if after.outUsage.Cmp(h.outUsage(h.day())) != 0 {
+		fail("outbound daily usage %s != accepted burns of the UTC day %s", after.outUsage, h.outUsage(h.day()))
+	}
+	// Transfers never push the usage of a UTC day in either direction
+	// beyond the limit in force when they were accepted.
 	if after.usage.Cmp(before.usage) > 0 && after.usage.Cmp(bigOf(before.config.DailyLimit)) > 0 {
-		fail("daily usage %s exceeds the limit %s", after.usage, before.config.DailyLimit)
+		fail("inbound daily usage %s exceeds the limit %s", after.usage, before.config.DailyLimit)
+	}
+	if after.outUsage.Cmp(before.outUsage) > 0 && after.outUsage.Cmp(bigOf(before.config.DailyLimit)) > 0 {
+		fail("outbound daily usage %s exceeds the limit %s", after.outUsage, before.config.DailyLimit)
 	}
 	for key, count := range h.mints {
 		if count > 1 {
@@ -346,14 +361,23 @@ func (h *bridgeHarness) checkInvariants(step int, name string, before snapshot) 
 	}
 }
 
-func (h *bridgeHarness) recordTransfer(amount *big.Int) {
+func (h *bridgeHarness) recordTransfer(amount *big.Int, outbound bool) {
+	if outbound {
+		h.outboundUsage[h.day()] = new(big.Int).Add(h.outUsage(h.day()), amount)
+		return
+	}
 	h.dailyUsage[h.day()] = new(big.Int).Add(h.usage(h.day()), amount)
 }
 
-// fitsLimits is the model of the per-transfer and daily limits.
-func (h *bridgeHarness) fitsLimits(before snapshot, amount *big.Int) bool {
+// fitsLimits is the model of the per-transfer and daily limits: each
+// direction has its own daily bucket.
+func (h *bridgeHarness) fitsLimits(before snapshot, amount *big.Int, outbound bool) bool {
+	used := before.usage
+	if outbound {
+		used = before.outUsage
+	}
 	return amount.Cmp(bigOf(before.config.MaxTransferAmount)) <= 0 &&
-		new(big.Int).Add(before.usage, amount).Cmp(bigOf(before.config.DailyLimit)) <= 0
+		new(big.Int).Add(used, amount).Cmp(bigOf(before.config.DailyLimit)) <= 0
 }
 
 func amountFrom(b byte) string {
@@ -398,7 +422,7 @@ func (h *bridgeHarness) inbound(step int, deposit, amountByte, choice byte) {
 		h.t.Fatal(err)
 	}
 	value := bigOf(amount)
-	want := before.enabled && !before.paused && h.mints[key] == 0 && h.fitsLimits(before, value) &&
+	want := before.enabled && !before.paused && h.mints[key] == 0 && h.fitsLimits(before, value, false) &&
 		!h.bank.BlockedAddr(destination) &&
 		new(big.Int).Add(before.outstanding, value).Cmp(bigOf(before.config.MaxOutstandingAmount)) <= 0 &&
 		new(big.Int).Add(before.supply, value).Cmp(big.NewInt(harnessMaxSupply)) <= 0
@@ -422,7 +446,7 @@ func (h *bridgeHarness) inbound(step int, deposit, amountByte, choice byte) {
 	}
 	h.minted.Add(h.minted, value)
 	h.mints[key]++
-	h.recordTransfer(value)
+	h.recordTransfer(value, false)
 }
 
 // replay resubmits an already used deposit with other signed fields or
@@ -531,7 +555,7 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 	want := false
 	value, ok := oracleAmount(amount)
 	if canonical && ok {
-		want = before.enabled && !before.paused && h.fitsLimits(before, value) &&
+		want = before.enabled && !before.paused && h.fitsLimits(before, value, true) &&
 			value.Cmp(before.outstanding) <= 0 && value.Cmp(h.balance(user)) <= 0
 	}
 	balance := h.balance(user)
@@ -572,7 +596,7 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 		h.t.Fatalf("step %d: burn %s has no matching record: %+v (found %v, err %v)", step, response.RequestId, record, found, err)
 	}
 	h.burned.Add(h.burned, value)
-	h.recordTransfer(value)
+	h.recordTransfer(value, true)
 }
 
 func (h *bridgeHarness) pause(step int, variant byte) {
@@ -845,8 +869,10 @@ func FuzzAmountAgreement(f *testing.F) {
 		}
 		after = h.snapshot()
 		burned := new(big.Int).Sub(before.supply, after.supply)
-		if burned.Cmp(value) != 0 || new(big.Int).Sub(after.usage, before.usage).Cmp(value) != 0 || new(big.Int).Sub(before.outstanding, after.outstanding).Cmp(value) != 0 {
-			t.Fatalf("outbound %q: burned %s, daily usage +%s, outstanding -%s", amount, burned, new(big.Int).Sub(after.usage, before.usage), new(big.Int).Sub(before.outstanding, after.outstanding))
+		if burned.Cmp(value) != 0 || new(big.Int).Sub(after.outUsage, before.outUsage).Cmp(value) != 0 ||
+			after.usage.Cmp(before.usage) != 0 || new(big.Int).Sub(before.outstanding, after.outstanding).Cmp(value) != 0 {
+			t.Fatalf("outbound %q: burned %s, outbound daily usage +%s, inbound daily usage %s -> %s, outstanding -%s", amount, burned,
+				new(big.Int).Sub(after.outUsage, before.outUsage), before.usage, after.usage, new(big.Int).Sub(before.outstanding, after.outstanding))
 		}
 		event := findEvent(t, h.ctx.EventManager().Events(), "bridge_outbound_burned")
 		if event["amount"] != value.String() {

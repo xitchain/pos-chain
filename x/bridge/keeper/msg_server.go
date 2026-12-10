@@ -75,7 +75,7 @@ func (s msgServer) EmergencyPauseRoute(goCtx context.Context, req *types.MsgEmer
 	// The stored configuration is read without its full validation: a pause
 	// needs only the route ID and the guardian (see PauseRoute), and must
 	// stay possible when another field fails a stricter rule.
-	config, found, err := s.keeper.guardianPauseConfig(ctx)
+	config, found, err := s.keeper.unvalidatedRouteConfig(ctx)
 	if err != nil {
 		return nil, err
 	}

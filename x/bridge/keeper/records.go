@@ -126,11 +126,20 @@ func (k Keeper) OutboundTransfers(ctx sdk.Context) ([]types.OutboundTransferReco
 	return records, nil
 }
 
-// LatestDailyUsage returns the most recent non-empty daily usage bucket of a
-// route. It does not depend on the block time, which an export context does
-// not carry.
+// LatestDailyUsage returns the most recent non-empty inbound daily usage
+// bucket of a route. It does not depend on the block time, which an export
+// context does not carry.
 func (k Keeper) LatestDailyUsage(ctx sdk.Context, routeID string) (uint64, *big.Int, bool) {
-	prefix := dailyUsageKey(routeID, 0)[:len(dailyUsagePrefix)+32]
+	return k.latestUsage(ctx, dailyUsagePrefix, routeID)
+}
+
+// LatestOutboundDailyUsage is LatestDailyUsage for the outbound bucket.
+func (k Keeper) LatestOutboundDailyUsage(ctx sdk.Context, routeID string) (uint64, *big.Int, bool) {
+	return k.latestUsage(ctx, outboundDailyUsagePrefix, routeID)
+}
+
+func (k Keeper) latestUsage(ctx sdk.Context, bucket []byte, routeID string) (uint64, *big.Int, bool) {
+	prefix := usageKeyForDay(bucket, routeID, 0)[:len(bucket)+32]
 	iterator := storetypes.KVStoreReversePrefixIterator(ctx.KVStore(k.storeKey), prefix)
 	defer iterator.Close()
 	for ; iterator.Valid(); iterator.Next() {
@@ -149,4 +158,8 @@ func (k Keeper) LatestDailyUsage(ctx sdk.Context, routeID string) (uint64, *big.
 
 func (k Keeper) setDailyUsage(ctx sdk.Context, routeID string, day uint64, used *big.Int) {
 	ctx.KVStore(k.storeKey).Set(dailyUsageKeyForDay(routeID, day), used.Bytes())
+}
+
+func (k Keeper) setOutboundDailyUsage(ctx sdk.Context, routeID string, day uint64, used *big.Int) {
+	ctx.KVStore(k.storeKey).Set(usageKeyForDay(outboundDailyUsagePrefix, routeID, day), used.Bytes())
 }

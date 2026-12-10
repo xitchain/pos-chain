@@ -19,14 +19,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Query_AttestationStatus_FullMethodName = "/cosmos.evm.bridge.v1.Query/AttestationStatus"
-	Query_Params_FullMethodName            = "/cosmos.evm.bridge.v1.Query/Params"
-	Query_Route_FullMethodName             = "/cosmos.evm.bridge.v1.Query/Route"
-	Query_Outstanding_FullMethodName       = "/cosmos.evm.bridge.v1.Query/Outstanding"
-	Query_DailyUsage_FullMethodName        = "/cosmos.evm.bridge.v1.Query/DailyUsage"
-	Query_Attestation_FullMethodName       = "/cosmos.evm.bridge.v1.Query/Attestation"
-	Query_SourceDeposit_FullMethodName     = "/cosmos.evm.bridge.v1.Query/SourceDeposit"
-	Query_OutboundTransfer_FullMethodName  = "/cosmos.evm.bridge.v1.Query/OutboundTransfer"
+	Query_AttestationStatus_FullMethodName  = "/cosmos.evm.bridge.v1.Query/AttestationStatus"
+	Query_Params_FullMethodName             = "/cosmos.evm.bridge.v1.Query/Params"
+	Query_Route_FullMethodName              = "/cosmos.evm.bridge.v1.Query/Route"
+	Query_Outstanding_FullMethodName        = "/cosmos.evm.bridge.v1.Query/Outstanding"
+	Query_DailyUsage_FullMethodName         = "/cosmos.evm.bridge.v1.Query/DailyUsage"
+	Query_OutboundDailyUsage_FullMethodName = "/cosmos.evm.bridge.v1.Query/OutboundDailyUsage"
+	Query_Attestation_FullMethodName        = "/cosmos.evm.bridge.v1.Query/Attestation"
+	Query_SourceDeposit_FullMethodName      = "/cosmos.evm.bridge.v1.Query/SourceDeposit"
+	Query_OutboundTransfer_FullMethodName   = "/cosmos.evm.bridge.v1.Query/OutboundTransfer"
 )
 
 // QueryClient is the client API for Query service.
@@ -47,9 +48,15 @@ type QueryClient interface {
 	Route(ctx context.Context, in *QueryRouteRequest, opts ...grpc.CallOption) (*QueryRouteResponse, error)
 	// Outstanding returns the outstanding amount and the route's cap on it.
 	Outstanding(ctx context.Context, in *QueryOutstandingRequest, opts ...grpc.CallOption) (*QueryOutstandingResponse, error)
-	// DailyUsage returns the route's usage of the daily limit for the UTC day
-	// of the queried block.
+	// DailyUsage returns the route's inbound (mint) usage of the daily limit
+	// for the UTC day of the queried block. Before the
+	// xitcoin-bridge-hardening-v3 upgrade it returned the usage shared by mints
+	// and burns; the response fields are unchanged.
 	DailyUsage(ctx context.Context, in *QueryDailyUsageRequest, opts ...grpc.CallOption) (*QueryDailyUsageResponse, error)
+	// OutboundDailyUsage returns the route's outbound (burn) usage of the daily
+	// limit for the UTC day of the queried block, in the DailyUsage response
+	// format.
+	OutboundDailyUsage(ctx context.Context, in *QueryOutboundDailyUsageRequest, opts ...grpc.CallOption) (*QueryDailyUsageResponse, error)
 	// Attestation returns whether an attestation ID (source-deposit replay key)
 	// is absent or processed and, when processed, the approved fields and the
 	// block height and transaction hash that processed it.
@@ -119,6 +126,16 @@ func (c *queryClient) DailyUsage(ctx context.Context, in *QueryDailyUsageRequest
 	return out, nil
 }
 
+func (c *queryClient) OutboundDailyUsage(ctx context.Context, in *QueryOutboundDailyUsageRequest, opts ...grpc.CallOption) (*QueryDailyUsageResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryDailyUsageResponse)
+	err := c.cc.Invoke(ctx, Query_OutboundDailyUsage_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *queryClient) Attestation(ctx context.Context, in *QueryAttestationRequest, opts ...grpc.CallOption) (*QueryAttestationResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QueryAttestationResponse)
@@ -167,9 +184,15 @@ type QueryServer interface {
 	Route(context.Context, *QueryRouteRequest) (*QueryRouteResponse, error)
 	// Outstanding returns the outstanding amount and the route's cap on it.
 	Outstanding(context.Context, *QueryOutstandingRequest) (*QueryOutstandingResponse, error)
-	// DailyUsage returns the route's usage of the daily limit for the UTC day
-	// of the queried block.
+	// DailyUsage returns the route's inbound (mint) usage of the daily limit
+	// for the UTC day of the queried block. Before the
+	// xitcoin-bridge-hardening-v3 upgrade it returned the usage shared by mints
+	// and burns; the response fields are unchanged.
 	DailyUsage(context.Context, *QueryDailyUsageRequest) (*QueryDailyUsageResponse, error)
+	// OutboundDailyUsage returns the route's outbound (burn) usage of the daily
+	// limit for the UTC day of the queried block, in the DailyUsage response
+	// format.
+	OutboundDailyUsage(context.Context, *QueryOutboundDailyUsageRequest) (*QueryDailyUsageResponse, error)
 	// Attestation returns whether an attestation ID (source-deposit replay key)
 	// is absent or processed and, when processed, the approved fields and the
 	// block height and transaction hash that processed it.
@@ -203,6 +226,9 @@ func (UnimplementedQueryServer) Outstanding(context.Context, *QueryOutstandingRe
 }
 func (UnimplementedQueryServer) DailyUsage(context.Context, *QueryDailyUsageRequest) (*QueryDailyUsageResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DailyUsage not implemented")
+}
+func (UnimplementedQueryServer) OutboundDailyUsage(context.Context, *QueryOutboundDailyUsageRequest) (*QueryDailyUsageResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method OutboundDailyUsage not implemented")
 }
 func (UnimplementedQueryServer) Attestation(context.Context, *QueryAttestationRequest) (*QueryAttestationResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Attestation not implemented")
@@ -324,6 +350,24 @@ func _Query_DailyUsage_Handler(srv interface{}, ctx context.Context, dec func(in
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Query_OutboundDailyUsage_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryOutboundDailyUsageRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).OutboundDailyUsage(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Query_OutboundDailyUsage_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).OutboundDailyUsage(ctx, req.(*QueryOutboundDailyUsageRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Query_Attestation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(QueryAttestationRequest)
 	if err := dec(in); err != nil {
@@ -404,6 +448,10 @@ var Query_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DailyUsage",
 			Handler:    _Query_DailyUsage_Handler,
+		},
+		{
+			MethodName: "OutboundDailyUsage",
+			Handler:    _Query_OutboundDailyUsage_Handler,
 		},
 		{
 			MethodName: "Attestation",

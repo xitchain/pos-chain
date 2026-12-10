@@ -38,8 +38,12 @@ func UTCDay(unixTime int64) uint64 {
 // its replay protection. ControlNonce is the last applied control nonce.
 //
 // SignerSetVersion is the version of the configured signer set (1 when
-// omitted). DailyUsage is the most recent daily-limit bucket of the route, so
-// an export and import on the same UTC day does not reset the daily limit.
+// omitted). DailyUsage and OutboundDailyUsage are the most recent inbound
+// (mint) and outbound (burn) daily-limit buckets of the route, so an export
+// and import on the same UTC day does not reset either daily limit. A genesis
+// exported before the xitcoin-bridge-hardening-v3 upgrade has only
+// DailyUsage, which then counted both directions; it is imported as the
+// inbound usage.
 // AttestationRecords and OutboundTransfers are the processing records that
 // the queries return; every attestation record must belong to a listed
 // processed source deposit. Records of the current signer set version must
@@ -64,15 +68,17 @@ type GenesisState struct {
 
 	SignerSetVersion   uint64                   `json:"signer_set_version,omitempty"`
 	DailyUsage         *DailyUsage              `json:"daily_usage,omitempty"`
+	OutboundDailyUsage *DailyUsage              `json:"outbound_daily_usage,omitempty"`
 	AttestationRecords []AttestationRecord      `json:"attestation_records,omitempty"`
 	OutboundTransfers  []OutboundTransferRecord `json:"outbound_transfers,omitempty"`
 
 	ProcessedGuardianPauses []string `json:"processed_guardian_pauses,omitempty"`
 }
 
-// DailyUsage is the usage of the route's daily limit on one UTC day: the
-// number of whole days since 1970-01-01T00:00:00Z and the canonical decimal
-// sum of the inbound mints and outbound burns of that day.
+// DailyUsage is the usage of the route's daily limit in one direction on one
+// UTC day: the number of whole days since 1970-01-01T00:00:00Z and the
+// canonical decimal sum of the mints (inbound) or burns (outbound) of that
+// day.
 type DailyUsage struct {
 	UTCDay uint64 `json:"utc_day"`
 	Amount string `json:"amount"`
@@ -83,7 +89,7 @@ func DefaultGenesisState() GenesisState { return GenesisState{} }
 func (g GenesisState) Validate() error {
 	if g.RouteConfig == nil {
 		if g.Paused || g.OutstandingAmount != "" || g.OutboundNonce != 0 || g.ControlNonce != 0 || len(g.ProcessedSourceDeposits) != 0 ||
-			g.SignerSetVersion != 0 || g.DailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 ||
+			g.SignerSetVersion != 0 || g.DailyUsage != nil || g.OutboundDailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 ||
 			len(g.ProcessedGuardianPauses) != 0 {
 			return errors.New("bridge state requires a route configuration")
 		}
@@ -120,8 +126,11 @@ func (g GenesisState) Validate() error {
 		}
 		pauses[canonical] = struct{}{}
 	}
-	if g.DailyUsage != nil {
-		if _, err := ParseAmount(g.DailyUsage.Amount); err != nil {
+	for _, usage := range []*DailyUsage{g.DailyUsage, g.OutboundDailyUsage} {
+		if usage == nil {
+			continue
+		}
+		if _, err := ParseAmount(usage.Amount); err != nil {
 			return errors.New("bridge daily usage amount must be a canonical positive decimal integer")
 		}
 	}
@@ -228,8 +237,10 @@ func (g GenesisState) ValidateForChain(chainID string, genesisTime time.Time) er
 			return errors.New("attestation record source chain does not match the route")
 		}
 	}
-	if g.DailyUsage != nil && g.DailyUsage.UTCDay > UTCDay(genesisTime.Unix()) {
-		return errors.New("bridge daily usage is later than the genesis time")
+	for _, usage := range []*DailyUsage{g.DailyUsage, g.OutboundDailyUsage} {
+		if usage != nil && usage.UTCDay > UTCDay(genesisTime.Unix()) {
+			return errors.New("bridge daily usage is later than the genesis time")
+		}
 	}
 	return nil
 }
