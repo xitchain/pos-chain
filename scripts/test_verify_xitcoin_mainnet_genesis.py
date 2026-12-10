@@ -161,13 +161,17 @@ class IBCClosedTest(unittest.TestCase):
             self.rejected(genesis, "precompiles must be inactive")
 
 
+MAINNET_VAULT = "0x1c94273C0b199b139D82da3786C9eCbE189D5919"
+
+
 def bridge_genesis(**extra):
     bridge = {
         "paused": True, "outstanding_amount": "1000",
         "route_config": {"enabled": False, "source_chain_id": "25", "max_outstanding_amount": "1000"},
+        "cronos_asset": VERIFY.CRONOS_XTC_CONTRACT, "cronos_vault": MAINNET_VAULT,
     }
     bridge.update(extra)
-    return bridge
+    return {key: value for key, value in bridge.items() if value is not None}
 
 
 class BridgeGenesisTest(unittest.TestCase):
@@ -178,11 +182,11 @@ class BridgeGenesisTest(unittest.TestCase):
 
     def test_cronos_endpoints(self):
         VERIFY.validate_bridge(bridge_genesis(), 1000)
-        VERIFY.validate_bridge(bridge_genesis(cronos_asset=VERIFY.CRONOS_XTC_CONTRACT,
-                                              cronos_vault="0x1c94273C0b199b139D82da3786C9eCbE189D5919"), 1000)
-        self.rejected(bridge_genesis(cronos_asset="0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c"), "Cronos XTC contract")
-        for vault in ("0x1234", " 0x1c94273C0b199b139D82da3786C9eCbE189D5919", "0x" + "0" * 40,
-                      "0x000000000000000000000000000000000000dEaD"):
+        VERIFY.validate_bridge(bridge_genesis(cronos_asset=VERIFY.CRONOS_XTC_CONTRACT.lower()), 1000)
+        for asset in (None, "", "0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c", 7):
+            self.rejected(bridge_genesis(cronos_asset=asset), "Cronos XTC contract")
+        for vault in (None, "", "0x1234", " " + MAINNET_VAULT, "0x" + "0" * 40,
+                      "0x000000000000000000000000000000000000dEaD", VERIFY.CRONOS_XTC_CONTRACT.lower(), 7):
             self.rejected(bridge_genesis(cronos_vault=vault), "Cronos bridge vault")
 
     def test_nothing_pre_consumed(self):

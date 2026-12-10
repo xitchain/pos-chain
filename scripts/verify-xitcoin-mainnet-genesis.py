@@ -222,13 +222,16 @@ def validate_bridge(bridge, expected_bootstrap):
     if (bridge.get("attestation_records") or bridge.get("outbound_transfers") or bridge.get("daily_usage")
             or bridge.get("outbound_daily_usage")):
         fail("bridge must not start with transfer records or daily usage")
+    # The chain refuses these two addresses as outbound destinations (a
+    # release to them can never succeed). No message can set them after
+    # genesis, only a chain upgrade, so the mainnet genesis must carry both.
     asset = bridge.get("cronos_asset")
-    if asset is not None and str(asset).lower() != CRONOS_XTC_CONTRACT.lower():
-        fail("bridge.cronos_asset must be the Cronos XTC contract")
+    if not isinstance(asset, str) or asset.lower() != CRONOS_XTC_CONTRACT.lower():
+        fail("bridge.cronos_asset is required and must be the Cronos XTC contract")
     vault = bridge.get("cronos_vault")
-    if vault is not None and (not isinstance(vault, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", vault)
-                              or int(vault, 16) in (0, 0xdead)):
-        fail("bridge.cronos_vault must be the address of the Cronos bridge vault")
+    if (not isinstance(vault, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", vault)
+            or int(vault, 16) in (0, 0xdead) or vault.lower() == asset.lower()):
+        fail("bridge.cronos_vault is required and must be the address of the Cronos bridge vault")
     if bridge.get("processed_guardian_pauses"):
         fail("bridge must not start with processed guardian pauses")
     if bridge.get("signer_set_version", 1) != 1:

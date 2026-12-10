@@ -14,7 +14,7 @@ rules below is gated by height.
 | Change | Before | After |
 | --- | --- | --- |
 | Daily limit | one bucket per UTC day shared by mints and burns | one bucket per direction, each limited by `daily_limit` |
-| Outbound destination | zero and `0x…dEaD` refused | also the Cronos bridge vault and the Cronos XTC token contract |
+| Outbound destination | zero and `0x…dEaD` refused | also the Cronos bridge vault and the Cronos XTC token contract (code 7, message now `invalid Cronos destination: the vault cannot pay this address`) |
 | Guardian pause expiry | any future time | at most 24 hours after the block time |
 | Guardian pause of a paused route | fails with code 17, pause ID not consumed | succeeds, changes nothing, consumes the pause ID, `already_paused = true` |
 | Guardian pause and the stored configuration | failed if any configuration field failed validation | needs only a valid route ID and guardian address |
@@ -72,8 +72,18 @@ an export (`cronos_vault`, `cronos_asset`) or by reading store key `0x0e`.
 
 ## Mainnet genesis
 
-The mainnet genesis should set `cronos_asset` to the Cronos XTC contract
+The mainnet genesis must set `cronos_asset` to the Cronos XTC contract
 `0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991` and `cronos_vault` to the
-mainnet vault. `scripts/verify-xitcoin-mainnet-genesis.py` rejects any other
-asset, a malformed vault, and any pre-filled `outbound_daily_usage` or
+mainnet `CronosBridgeVault`: no message can set them later, only a chain
+upgrade. The mainnet vault must therefore be deployed before the genesis is
+finalized. `scripts/verify-xitcoin-mainnet-genesis.py` rejects a genesis
+without them, any other asset, a vault that is malformed, zero, `0x…dEaD` or
+the asset, and any pre-filled `outbound_daily_usage` or
 `processed_guardian_pauses`.
+
+## Genesis exported before the upgrade
+
+A genesis exported by an earlier binary has only `daily_usage`, which counted
+mints and burns together. Its import behaves like the store migration: the
+value becomes the inbound usage and, when `outbound_daily_usage` is absent,
+is also copied as the outbound usage of the same day.
