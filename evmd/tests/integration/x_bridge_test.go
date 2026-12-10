@@ -186,9 +186,15 @@ func TestBridgeQueriesReadBackProcessedTransfers(t *testing.T) {
 	outstanding := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/Outstanding", &bridgetypes.QueryOutstandingRequest{}, &bridgetypes.QueryOutstandingResponse{})
 	require.Equal(t, "450000000000000000000", outstanding.OutstandingAmount)
 	usage := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/DailyUsage", &bridgetypes.QueryDailyUsageRequest{}, &bridgetypes.QueryDailyUsageResponse{})
-	require.Equal(t, "950000000000000000000", usage.UsedAmount)
+	// Each direction has its own daily bucket: DailyUsage counts the mint of
+	// 700 XTC only, OutboundDailyUsage the burn of 250 XTC.
+	require.Equal(t, "700000000000000000000", usage.UsedAmount)
 	require.Equal(t, nw.GetContext().BlockTime().UTC().Format("2006-01-02"), usage.UtcDate)
 	require.Equal(t, bridgekeeper.UTCDay(nw.GetContext().BlockTime().Unix()), usage.UtcDay)
+	outboundUsage := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/OutboundDailyUsage", &bridgetypes.QueryOutboundDailyUsageRequest{}, &bridgetypes.QueryDailyUsageResponse{})
+	require.Equal(t, burn.Amount, outboundUsage.UsedAmount)
+	require.Equal(t, usage.DailyLimit, outboundUsage.DailyLimit)
+	require.Equal(t, usage.UtcDay, outboundUsage.UtcDay)
 
 	// The REST gateway of the application serves the same record.
 	appCodec := nw.App.AppCodec()
@@ -211,6 +217,9 @@ func TestBridgeQueriesReadBackProcessedTransfers(t *testing.T) {
 		"/xitcoin/bridge/v1/params":      func(body map[string]any) { require.Contains(t, body, "params") },
 		"/xitcoin/bridge/v1/outstanding": func(body map[string]any) { require.Equal(t, outstanding.OutstandingAmount, body["outstanding_amount"]) },
 		"/xitcoin/bridge/v1/daily_usage": func(body map[string]any) { require.Equal(t, usage.UsedAmount, body["used_amount"]) },
+		"/xitcoin/bridge/v1/outbound_daily_usage": func(body map[string]any) {
+			require.Equal(t, outboundUsage.UsedAmount, body["used_amount"])
+		},
 		"/xitcoin/bridge/v1/source_deposits/338/" + msg.SourceRef: func(body map[string]any) {
 			require.Equal(t, idText, body["attestation_id"])
 		},
