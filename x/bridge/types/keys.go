@@ -1,5 +1,7 @@
 package types
 
+import "encoding/binary"
+
 const (
 	ModuleName = "bridge"
 	StoreKey   = ModuleName
@@ -44,7 +46,18 @@ var (
 	KeyCronosEndpoints = []byte{0x0e}
 	// KeyFeeParams holds the JSON-encoded FeeParams (bridge commission).
 	KeyFeeParams = []byte{0x0f}
+	// KeyOutboundFeeEscrow prefixes the held outbound commissions:
+	// 0x10 || matures_unix (8 bytes, big endian) || request ID.
+	KeyOutboundFeeEscrow = []byte{0x10}
 )
+
+// OutboundFeeEscrowKey orders the held commissions by maturity.
+func OutboundFeeEscrowKey(maturesUnix int64, requestID [32]byte) []byte {
+	key := make([]byte, 0, 1+8+32)
+	key = append(key, KeyOutboundFeeEscrow...)
+	key = binary.BigEndian.AppendUint64(key, uint64(maturesUnix)) //nolint:gosec // block times are positive
+	return append(key, requestID[:]...)
+}
 
 // AttestationRecordKey returns the store key of the record of an attestation.
 func AttestationRecordKey(id [32]byte) []byte {

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -39,6 +40,7 @@ import (
 	serverconfig "github.com/cosmos/cosmos-sdk/server/config"
 	"github.com/cosmos/cosmos-sdk/store/v2/rootmulti"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 )
 
 // liveBridgeRouteID is the route ID stored on xitcoin-testnet-v2-1: the
@@ -346,7 +348,10 @@ func TestBridgeCommissionInRealBlocks(t *testing.T) {
 	require.Equal(t, "249000000000000000000", outbound["amount"])
 	require.Equal(t, "250000000000000000000", outbound["gross_amount"])
 	require.Equal(t, "1000000000000000000", outbound["fee"])
-	require.Equal(t, "1700000000000000000", balance(collector))
+	// The outbound commission is held by the bridge module for 7 days.
+	module := authtypes.NewModuleAddress(bridgetypes.ModuleName)
+	require.Equal(t, "700000000000000000", balance(collector))
+	require.Equal(t, "1000000000000000000", balance(module))
 
 	// Vault backing: Cronos locked 700 and releases 249, so it holds 451 XTC;
 	// the bridged supply on Xitcoin, collector included, is the same 451.
@@ -368,7 +373,20 @@ func TestBridgeCommissionInRealBlocks(t *testing.T) {
 	})
 	require.Equal(t, bridgetypes.ErrAmountBelowFee.ABCICode(), result.Code, result.Log)
 	require.Contains(t, result.Log, "minimum outbound amount is 1000000000000000001")
+	require.Equal(t, "700000000000000000", balance(collector))
+	require.Equal(t, "1000000000000000000", balance(module))
+
+	// Before maturity a collection pays nothing; 7 days later it pays the
+	// held commission to the collector.
+	result = deliver(&bridgetypes.MsgCollectOutboundFees{Submitter: holder.String()})
+	require.Zero(t, result.Code, result.Log)
+	require.Equal(t, "700000000000000000", balance(collector))
+	require.NoError(t, nw.NextBlockAfter(time.Duration(bridgetypes.OutboundFeeHoldSeconds)*time.Second))
+	result = deliver(&bridgetypes.MsgCollectOutboundFees{Submitter: holder.String()})
+	require.Zero(t, result.Code, result.Log)
+	require.Equal(t, "0x"+outbound["request_id"], event(result, "bridge_outbound_fee_collected")["request_id"])
 	require.Equal(t, "1700000000000000000", balance(collector))
+	require.Equal(t, "0", balance(module))
 
 	// Only the bridge authority changes the commission.
 	result = deliver(&bridgetypes.MsgUpdateFeeParams{Authority: holder.String(), FeeBps: 0, MinOutboundFee: "0"})
@@ -380,6 +398,13 @@ func TestBridgeCommissionInRealBlocks(t *testing.T) {
 	require.Equal(t, "1000000000000000000", quote.Fee)
 	require.Equal(t, "249000000000000000000", quote.NetAmount)
 	require.Equal(t, "1000000000000000001", quote.MinimumAmount)
+	require.Equal(t, route.MaxTransferAmount, quote.MaxTransferAmount)
+	require.Equal(t, bridgetypes.OutboundFeeHoldSeconds, quote.FeeHoldSeconds)
+	// The burn was on another UTC day: today's whole limit is free. The
+	// outstanding 451 XTC caps the net amount, so at most 452 XTC can be
+	// paid (1 XTC commission).
+	require.Equal(t, route.DailyLimit, quote.DailyRemainingAmount)
+	require.Equal(t, "452000000000000000000", quote.MaxAmountToday)
 	clientCtx := client.Context{}.WithClient(appNode{app: app}).WithCodec(nw.App.AppCodec()).WithInterfaceRegistry(nw.App.InterfaceRegistry())
 	server := api.New(clientCtx, log.NewNopLogger(), nil)
 	evmdApp.RegisterAPIRoutes(server, serverconfig.APIConfig{})
@@ -387,6 +412,8 @@ func TestBridgeCommissionInRealBlocks(t *testing.T) {
 		"/xitcoin/bridge/v1/quote/cronos_to_xitcoin/700000000000000000000": func(body map[string]any) {
 			require.Equal(t, "700000000000000000", body["fee"])
 			require.Equal(t, "699300000000000000000", body["net_amount"])
+			require.Equal(t, route.MaxTransferAmount, body["max_transfer_amount"])
+			require.Contains(t, body, "max_amount_today")
 		},
 		"/xitcoin/bridge/v1/fee_params": func(body map[string]any) {
 			require.Equal(t, collector.String(), body["params"].(map[string]any)["fee_collector"])

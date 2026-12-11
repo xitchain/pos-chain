@@ -201,3 +201,17 @@ func (m *MsgUpdateFeeParams) ValidateBasic() error {
 func (m MsgUpdateFeeParams) GetSignBytes() []byte {
 	return AminoCdc.MustMarshalJSON(&m)
 }
+
+func (m *MsgCollectOutboundFees) ValidateBasic() error {
+	if m == nil {
+		return errorsmod.Wrap(ErrEmptyRequest, "fee collection")
+	}
+	if _, err := types.AccAddressFromBech32(m.Submitter); err != nil {
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidAddress, "invalid submitter address: %s", err)
+	}
+	return nil
+}
+
+func (m MsgCollectOutboundFees) GetSignBytes() []byte {
+	return AminoCdc.MustMarshalJSON(&m)
+}

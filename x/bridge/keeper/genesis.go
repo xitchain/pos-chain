@@ -5,13 +5,19 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
 	if state.FeeParams != nil {
 		if err := k.SetFeeParams(ctx, *state.FeeParams); err != nil {
+			panic(err)
+		}
+	}
+	for _, escrow := range state.OutboundFeeEscrows {
+		if err := k.setOutboundFeeEscrow(ctx, escrow); err != nil {
 			panic(err)
 		}
 	}
@@ -131,9 +137,14 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 		}
 		fees = &params
 	}
+	escrows, err := k.OutboundFeeEscrows(ctx)
+	if err != nil {
+		panic(err)
+	}
 	if !found {
 		genesis := types.DefaultGenesisState()
 		genesis.FeeParams = fees
+		genesis.OutboundFeeEscrows = escrows
 		return genesis
 	}
 	state, err := k.GetRouteState(ctx)
@@ -141,10 +152,11 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 		panic(err)
 	}
 	genesis := types.GenesisState{
-		FeeParams:         fees,
-		RouteConfig:       &config,
-		Paused:            state.Paused,
-		OutstandingAmount: k.OutstandingAmount(ctx).String(),
+		FeeParams:          fees,
+		OutboundFeeEscrows: escrows,
+		RouteConfig:        &config,
+		Paused:             state.Paused,
+		OutstandingAmount:  k.OutstandingAmount(ctx).String(),
 	}
 	value := ctx.KVStore(k.storeKey).Get(types.KeyOutboundNonce)
 	if len(value) == 8 {

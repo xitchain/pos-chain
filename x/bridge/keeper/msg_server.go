@@ -185,6 +185,9 @@ func (s msgServer) SubmitAttestation(goCtx context.Context, req *types.MsgSubmit
 	if err != nil {
 		return nil, err
 	}
+	// Matured outbound commissions are paid on the way (bounded, never
+	// failing the transfer); see ReleaseMaturedOutboundFees.
+	s.keeper.releaseMaturedFeesQuietly(ctx)
 	quote, err := s.keeper.settleInbound(ctx, config, attestation)
 	if err != nil {
 		return nil, err
@@ -231,6 +234,7 @@ func (s msgServer) InitiateOutboundTransfer(goCtx context.Context, req *types.Ms
 	// alert), so a raw value would leave the burned XTC unreleased. amount
 	// is the net amount the Cronos vault must release; gross_amount is what
 	// the sender paid and fee the commission.
+	s.keeper.releaseMaturedFeesQuietly(ctx)
 	id, nonce, err := s.keeper.InitiateOutboundTransfer(ctx, config, sender, req.Destination, req.Amount)
 	if err != nil {
 		return nil, err
@@ -284,4 +288,20 @@ func (s msgServer) UpdateFeeParams(goCtx context.Context, req *types.MsgUpdateFe
 		sdk.NewAttribute("fee_collector", params.FeeCollector),
 	))
 	return &types.MsgUpdateFeeParamsResponse{}, nil
+}
+
+// CollectOutboundFees pays up to 100 matured outbound commissions to their
+// collectors. Anyone can submit it; it moves nothing else.
+func (s msgServer) CollectOutboundFees(goCtx context.Context, req *types.MsgCollectOutboundFees) (*types.MsgCollectOutboundFeesResponse, error) {
+	if req == nil {
+		return nil, errorsmod.Wrap(types.ErrEmptyRequest, "fee collection")
+	}
+	if err := req.ValidateBasic(); err != nil {
+		return nil, err
+	}
+	count, total, err := s.keeper.ReleaseMaturedOutboundFees(sdk.UnwrapSDKContext(goCtx), maxFeeReleasesPerCollect)
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCollectOutboundFeesResponse{Count: uint32(count), Amount: total.String()}, nil //nolint:gosec // count <= 100
 }

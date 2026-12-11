@@ -301,9 +301,59 @@ func (q queryServer) Quote(goCtx context.Context, req *types.QueryQuoteRequest) 
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	return &types.QueryQuoteResponse{
+	response := &types.QueryQuoteResponse{
 		Direction: req.Direction, Amount: amount.String(), Fee: quote.Fee.String(), NetAmount: quote.Net.String(),
 		MinimumAmount: quote.Minimum.String(), FeeBps: params.FeeBps, MinOutboundFee: params.MinOutboundFee,
 		Height: ctx.BlockHeight(),
-	}, nil
+	}
+	if types.Direction(req.Direction) == types.DirectionXitcoinToCronos {
+		response.FeeHoldSeconds = types.OutboundFeeHoldSeconds
+	}
+	if err := q.addTodayRoom(ctx, params, types.Direction(req.Direction), response); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// addTodayRoom fills the route's per-transfer limit, what is left of
+// today's limit in the direction, and the largest amount accepted now. They
+// stay empty when no valid route is configured.
+func (q queryServer) addTodayRoom(ctx sdk.Context, params types.FeeParams, direction types.Direction, response *types.QueryQuoteResponse) error {
+	config, found, err := q.keeper.GetRouteConfig(ctx)
+	if err != nil || !found {
+		return nil //nolint:nilerr // without a valid route the quote has no limits to report
+	}
+	limits, err := config.Limits()
+	if err != nil {
+		return nil //nolint:nilerr // same
+	}
+	outstanding := q.keeper.OutstandingAmount(ctx)
+	var used, room sdkmath.Int
+	if direction == types.DirectionCronosToXitcoin {
+		used = sdkmath.NewIntFromBigInt(q.keeper.DailyUsage(ctx, config.RouteID))
+		// What may still be minted: under the outstanding cap and the
+		// maximum supply.
+		room = remaining(limits.MaxOutstandingAmount, outstanding)
+		if supplyRoom, ok := q.keeper.supplyRoom(ctx); ok {
+			room = sdkmath.MinInt(room, supplyRoom)
+		}
+	} else {
+		used = sdkmath.NewIntFromBigInt(q.keeper.OutboundDailyUsage(ctx, config.RouteID))
+		room = outstanding
+	}
+	daily := remaining(limits.DailyLimit, used)
+	room = sdkmath.MinInt(sdkmath.MinInt(room, daily), limits.MaxTransferAmount)
+	maxToday := room
+	if direction == types.DirectionXitcoinToCronos {
+		// The limits count the net amount; the sender pays it plus the
+		// commission.
+		maxToday, err = params.MaxOutboundGross(room)
+		if err != nil {
+			return status.Error(codes.Internal, err.Error())
+		}
+	}
+	response.MaxTransferAmount = limits.MaxTransferAmount.String()
+	response.DailyRemainingAmount = daily.String()
+	response.MaxAmountToday = maxToday.String()
+	return nil
 }

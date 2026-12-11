@@ -139,6 +139,7 @@ func (k Keeper) InitiateOutboundTransfer(ctx sdk.Context, config types.RouteConf
 	// The commission of the current fee parameters is fixed here, in the
 	// transaction of the request: the record carries it, and the Cronos
 	// release pays the net amount whatever the parameters become later.
+	// It is held by the module (OutboundFeeEscrow), not paid at once.
 	fees, err := k.GetFeeParams(ctx)
 	if err != nil {
 		return [32]byte{}, 0, err
@@ -167,11 +168,15 @@ func (k Keeper) InitiateOutboundTransfer(ctx sdk.Context, config types.RouteConf
 	if err := k.bankKeeper.BurnCoins(ctx, types.ModuleName, sdk.NewCoins(sdk.NewCoin(k.nativeDenom, amount))); err != nil {
 		return [32]byte{}, 0, err
 	}
-	if err := k.payFee(ctx, fees, quote.Fee); err != nil {
-		return [32]byte{}, 0, err
-	}
 	nonce := k.nextOutboundNonce(ctx)
 	id := types.OutboundRequestID(config.RouteID, sender.String(), cronosDestination, amount, nonce)
+	// The commission stays in the module account, held for this transfer,
+	// and is paid to the collector only after types.OutboundFeeHoldSeconds.
+	if quote.Fee.IsPositive() {
+		if err := k.escrowOutboundFee(ctx, id, quote.Fee, fees.FeeCollector); err != nil {
+			return [32]byte{}, 0, err
+		}
+	}
 	k.setOutstandingAmount(ctx, outstanding.Sub(amount))
 	// The record returned by the OutboundTransfer query: the net (burned and
 	// released) amount, what the sender paid and the commission, and the

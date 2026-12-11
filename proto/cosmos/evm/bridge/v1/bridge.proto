@@ -77,6 +77,19 @@ message OutboundTransferRecord {
   string fee_amount = 10;
 }
 
+// OutboundFeeEscrow is the commission of one outbound transfer, held by the
+// bridge module account until matures_unix and then paid to fee_collector
+// (store key 0x10 || matures_unix || request ID). It is never burned.
+message OutboundFeeEscrow {
+  string request_id = 1;
+  // fee is the held commission in atomic units, canonical decimal.
+  string fee = 2;
+  // fee_collector is the collector in force when the transfer was made.
+  string fee_collector = 3;
+  // matures_unix is the block time of the burn plus the holding period.
+  int64 matures_unix = 4;
+}
+
 // FeeParams are the bridge commission parameters, stored at bridge store key
 // 0x0f and changed only by the bridge authority (MsgUpdateFeeParams). The
 // commission is paid by the client, in the transaction that mints or burns.

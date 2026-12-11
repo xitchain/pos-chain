@@ -125,3 +125,36 @@ func TestOutboundTransferRecordFeeFields(t *testing.T) {
 		}
 	}
 }
+
+// MaxOutboundGross agrees with a brute-force search.
+func TestMaxOutboundGross(t *testing.T) {
+	for _, params := range []FeeParams{
+		ZeroFeeParams(),
+		{FeeBps: 100, MinOutboundFee: "3", FeeCollector: feeTestCollector()},
+		{FeeBps: 10, MinOutboundFee: "0", FeeCollector: feeTestCollector()},
+		{FeeBps: 0, MinOutboundFee: "7", FeeCollector: feeTestCollector()},
+	} {
+		for netCap := int64(0); netCap <= 300; netCap++ {
+			want := int64(0)
+			for gross := int64(1); gross <= 2*netCap+20; gross++ {
+				quote, err := params.OutboundQuote(sdkmath.NewInt(gross))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if quote.Net.IsPositive() && quote.Net.Int64() <= netCap {
+					want = gross
+				}
+			}
+			got, err := params.MaxOutboundGross(sdkmath.NewInt(netCap))
+			if err != nil || got.Int64() != want {
+				t.Fatalf("%+v cap %d: got %s, want %d (%v)", params, netCap, got, want, err)
+			}
+		}
+	}
+	// The largest cap does not overflow.
+	maxAmount := sdkmath.NewIntFromBigInt(new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 256), big.NewInt(1)))
+	params := FeeParams{FeeBps: 100, MinOutboundFee: "3", FeeCollector: feeTestCollector()}
+	if got, err := params.MaxOutboundGross(maxAmount); err != nil || !got.Equal(maxAmount) {
+		t.Fatalf("max cap: %s %v", got, err)
+	}
+}

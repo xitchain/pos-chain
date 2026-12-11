@@ -17,13 +17,16 @@ var (
 	AminoCdc = codec.NewAminoCodec(amino) //nolint:staticcheck
 )
 
-const submitAttestationName = "xitcoin/bridge/MsgSubmitAttestation"
-const initiateOutboundTransferName = "xitcoin/bridge/MsgInitiateOutboundTransfer"
-const initializeRouteConfigName = "xitcoin/bridge/MsgInitializeRouteConfig"
-const emergencyPauseRouteName = "xitcoin/bridge/MsgEmergencyPauseRoute"
-const resumeRouteName = "xitcoin/bridge/MsgResumeRoute"
-const updateRouteConfigName = "xitcoin/bridge/MsgUpdateRouteConfig"
-const updateFeeParamsName = "xitcoin/bridge/MsgUpdateFeeParams"
+const (
+	submitAttestationName        = "xitcoin/bridge/MsgSubmitAttestation"
+	initiateOutboundTransferName = "xitcoin/bridge/MsgInitiateOutboundTransfer"
+	initializeRouteConfigName    = "xitcoin/bridge/MsgInitializeRouteConfig"
+	emergencyPauseRouteName      = "xitcoin/bridge/MsgEmergencyPauseRoute"
+	resumeRouteName              = "xitcoin/bridge/MsgResumeRoute"
+	updateRouteConfigName        = "xitcoin/bridge/MsgUpdateRouteConfig"
+	updateFeeParamsName          = "xitcoin/bridge/MsgUpdateFeeParams"
+	collectOutboundFeesName      = "xitcoin/bridge/MsgCollectOutboundFees"
+)
 
 func init() {
 	RegisterLegacyAminoCodec(amino)
@@ -41,6 +44,7 @@ func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
 		&MsgResumeRoute{},
 		&MsgUpdateRouteConfig{},
 		&MsgUpdateFeeParams{},
+		&MsgCollectOutboundFees{},
 	)
 	msgservice.RegisterMsgServiceDesc(registry, &_Msg_serviceDesc)
 }
@@ -54,4 +58,5 @@ func RegisterLegacyAminoCodec(cdc *codec.LegacyAmino) {
 	cdc.RegisterConcrete(&MsgResumeRoute{}, resumeRouteName, nil)
 	cdc.RegisterConcrete(&MsgUpdateRouteConfig{}, updateRouteConfigName, nil)
 	cdc.RegisterConcrete(&MsgUpdateFeeParams{}, updateFeeParamsName, nil)
+	cdc.RegisterConcrete(&MsgCollectOutboundFees{}, collectOutboundFeesName, nil)
 }

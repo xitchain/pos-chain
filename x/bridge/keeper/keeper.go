@@ -35,6 +35,14 @@ type BankKeeper interface {
 // Authority returns the account allowed to initialize the first route.
 func (k Keeper) Authority() string { return k.authority }
 
+// supplyRoom is how much can still be minted under the maximum supply.
+func (k Keeper) supplyRoom(ctx sdk.Context) (sdkmath.Int, bool) {
+	if k.bankKeeper == nil {
+		return sdkmath.Int{}, false
+	}
+	return remaining(k.maxSupply, k.bankKeeper.GetSupply(ctx, k.nativeDenom).Amount), true
+}
+
 // NativeDenom is the denomination the bridge mints and burns.
 func (k Keeper) NativeDenom() string { return k.nativeDenom }
 

@@ -32,6 +32,10 @@ service Msg {
   // UpdateFeeParams replaces the commission parameters. Only the bridge
   // authority can sign it.
   rpc UpdateFeeParams(MsgUpdateFeeParams) returns (MsgUpdateFeeParamsResponse);
+
+  // CollectOutboundFees pays the matured outbound commissions held by the
+  // module to their fee collectors. Anyone can submit it.
+  rpc CollectOutboundFees(MsgCollectOutboundFees) returns (MsgCollectOutboundFeesResponse);
 }
 
 // MsgSubmitAttestation submits a fully signed inbound attestation.
@@ -154,3 +158,17 @@ message MsgUpdateFeeParams {
 }
 
 message MsgUpdateFeeParamsResponse {}
+
+// MsgCollectOutboundFees pays up to 100 matured outbound commissions to
+// their collectors. The submitter only pays the transaction fee.
+message MsgCollectOutboundFees {
+  option (cosmos.msg.v1.signer) = "submitter";
+  option (amino.name) = "xitcoin/bridge/MsgCollectOutboundFees";
+
+  string submitter = 1 [ (cosmos_proto.scalar) = "cosmos.AddressString" ];
+}
+
+message MsgCollectOutboundFeesResponse {
+  uint32 count = 1;
+  string amount = 2;
+}

@@ -26,6 +26,7 @@ const (
 	Msg_ResumeRoute_FullMethodName              = "/cosmos.evm.bridge.v1.Msg/ResumeRoute"
 	Msg_UpdateRouteConfig_FullMethodName        = "/cosmos.evm.bridge.v1.Msg/UpdateRouteConfig"
 	Msg_UpdateFeeParams_FullMethodName          = "/cosmos.evm.bridge.v1.Msg/UpdateFeeParams"
+	Msg_CollectOutboundFees_FullMethodName      = "/cosmos.evm.bridge.v1.Msg/CollectOutboundFees"
 )
 
 // MsgClient is the client API for Msg service.
@@ -49,6 +50,9 @@ type MsgClient interface {
 	// UpdateFeeParams replaces the commission parameters. Only the bridge
 	// authority can sign it.
 	UpdateFeeParams(ctx context.Context, in *MsgUpdateFeeParams, opts ...grpc.CallOption) (*MsgUpdateFeeParamsResponse, error)
+	// CollectOutboundFees pays the matured outbound commissions held by the
+	// module to their fee collectors. Anyone can submit it.
+	CollectOutboundFees(ctx context.Context, in *MsgCollectOutboundFees, opts ...grpc.CallOption) (*MsgCollectOutboundFeesResponse, error)
 }
 
 type msgClient struct {
@@ -129,6 +133,16 @@ func (c *msgClient) UpdateFeeParams(ctx context.Context, in *MsgUpdateFeeParams,
 	return out, nil
 }
 
+func (c *msgClient) CollectOutboundFees(ctx context.Context, in *MsgCollectOutboundFees, opts ...grpc.CallOption) (*MsgCollectOutboundFeesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MsgCollectOutboundFeesResponse)
+	err := c.cc.Invoke(ctx, Msg_CollectOutboundFees_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MsgServer is the server API for Msg service.
 // All implementations must embed UnimplementedMsgServer
 // for forward compatibility.
@@ -150,6 +164,9 @@ type MsgServer interface {
 	// UpdateFeeParams replaces the commission parameters. Only the bridge
 	// authority can sign it.
 	UpdateFeeParams(context.Context, *MsgUpdateFeeParams) (*MsgUpdateFeeParamsResponse, error)
+	// CollectOutboundFees pays the matured outbound commissions held by the
+	// module to their fee collectors. Anyone can submit it.
+	CollectOutboundFees(context.Context, *MsgCollectOutboundFees) (*MsgCollectOutboundFeesResponse, error)
 	mustEmbedUnimplementedMsgServer()
 }
 
@@ -180,6 +197,9 @@ func (UnimplementedMsgServer) UpdateRouteConfig(context.Context, *MsgUpdateRoute
 }
 func (UnimplementedMsgServer) UpdateFeeParams(context.Context, *MsgUpdateFeeParams) (*MsgUpdateFeeParamsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateFeeParams not implemented")
+}
+func (UnimplementedMsgServer) CollectOutboundFees(context.Context, *MsgCollectOutboundFees) (*MsgCollectOutboundFeesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CollectOutboundFees not implemented")
 }
 func (UnimplementedMsgServer) mustEmbedUnimplementedMsgServer() {}
 func (UnimplementedMsgServer) testEmbeddedByValue()             {}
@@ -328,6 +348,24 @@ func _Msg_UpdateFeeParams_Handler(srv interface{}, ctx context.Context, dec func
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Msg_CollectOutboundFees_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MsgCollectOutboundFees)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MsgServer).CollectOutboundFees(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Msg_CollectOutboundFees_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MsgServer).CollectOutboundFees(ctx, req.(*MsgCollectOutboundFees))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Msg_ServiceDesc is the grpc.ServiceDesc for Msg service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -362,6 +400,10 @@ var Msg_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateFeeParams",
 			Handler:    _Msg_UpdateFeeParams_Handler,
+		},
+		{
+			MethodName: "CollectOutboundFees",
+			Handler:    _Msg_CollectOutboundFees_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

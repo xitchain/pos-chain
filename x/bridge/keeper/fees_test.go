@@ -5,6 +5,7 @@ import (
 	"math/big"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"google.golang.org/grpc/codes"
@@ -115,8 +116,12 @@ func TestOutboundCommissionBurnsTheNetAmount(t *testing.T) {
 	if spent := new(big.Int).Sub(balance, h.balance(h.users[0])); spent.Int64() != 250 {
 		t.Fatalf("sender paid %s, want the gross 250", spent)
 	}
-	if got := h.balance(h.collector); got.Int64() != 3 {
-		t.Fatalf("collector received %s, want 3", got)
+	// The commission is held by the module, not paid yet.
+	if got := h.balance(h.collector); got.Sign() != 0 {
+		t.Fatalf("collector received %s before the transfer completed", got)
+	}
+	if got := h.balance(authtypes.NewModuleAddress(types.ModuleName)); got.Int64() != 3 {
+		t.Fatalf("module holds %s, want the held 3", got)
 	}
 	if burned := new(big.Int).Sub(supply, h.supply()); burned.Int64() != 247 {
 		t.Fatalf("burned %s, want the net 247", burned)
@@ -160,8 +165,9 @@ func TestOutboundAmountNotAboveTheCommissionIsRefused(t *testing.T) {
 		}
 	}
 	h.requireUnchanged("refused burn", before)
-	if h.balance(h.users[0]).Cmp(balance) != 0 || h.balance(h.collector).Cmp(collector) != 0 || h.keeper.OutboundNonce(h.ctx) != nonce {
-		t.Fatal("a refused burn changed balances or the nonce")
+	if h.balance(h.users[0]).Cmp(balance) != 0 || h.balance(h.collector).Cmp(collector) != 0 || h.keeper.OutboundNonce(h.ctx) != nonce ||
+		len(mustEscrows(h)) != 0 {
+		t.Fatal("a refused burn changed balances, the nonce or the held commissions")
 	}
 	// One above the minimum fee is accepted and releases 1.
 	if _, ctx, err := h.burn("4"); err != nil || lastEvent(t, ctx, "bridge_outbound_burned")["amount"] != "1" {
@@ -311,5 +317,159 @@ func TestQuoteQuery(t *testing.T) {
 	params, err := server.FeeParams(h.ctx, &types.QueryFeeParamsRequest{})
 	if err != nil || params.Params.FeeBps != 100 || params.Params.MinOutboundFee != "3" || params.Params.FeeCollector != h.collector.String() {
 		t.Fatalf("fee params query: %+v %v", params, err)
+	}
+}
+
+func TestOutboundCommissionIsHeldUntilItMatures(t *testing.T) {
+	h := newBridgeHarness(t)
+	h.mint(t, 0, "300")
+	h.updateFees(t, 100, "3")
+	module := authtypes.NewModuleAddress(types.ModuleName)
+	start := h.now()
+	response, _, err := h.burn("250")
+	if err != nil {
+		t.Fatal(err)
+	}
+	escrows := mustEscrows(h)
+	if len(escrows) != 1 || escrows[0].RequestId != "0x"+response.RequestId || escrows[0].Fee != "3" ||
+		escrows[0].FeeCollector != h.collector.String() || escrows[0].MaturesUnix != start+types.OutboundFeeHoldSeconds {
+		t.Fatalf("held commissions %+v", escrows)
+	}
+	// A later change of collector does not redirect a held commission.
+	other := h.users[1]
+	if _, err := h.server.UpdateFeeParams(h.ctx, &types.MsgUpdateFeeParams{Authority: h.authority, FeeBps: 100, MinOutboundFee: "3", FeeCollector: other.String()}); err != nil {
+		t.Fatal(err)
+	}
+	otherBalance := h.balance(other)
+	collect := func() *types.MsgCollectOutboundFeesResponse {
+		t.Helper()
+		response, err := h.server.CollectOutboundFees(h.ctx, &types.MsgCollectOutboundFees{Submitter: h.users[2].String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	// One second before maturity: nothing is paid.
+	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds-1, 0).UTC())
+	if r := collect(); r.Count != 0 || r.Amount != "0" || h.balance(h.collector).Sign() != 0 || h.balance(module).Int64() != 3 {
+		t.Fatalf("paid before maturity: %+v", r)
+	}
+	// At maturity anyone can have it paid, to the collector of the transfer.
+	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds, 0).UTC())
+	if r := collect(); r.Count != 1 || r.Amount != "3" {
+		t.Fatalf("collection %+v", r)
+	}
+	if h.balance(h.collector).Int64() != 3 || h.balance(module).Sign() != 0 || h.balance(other).Cmp(otherBalance) != 0 || len(mustEscrows(h)) != 0 {
+		t.Fatal("the matured commission was not paid to the transfer's collector")
+	}
+	if r := collect(); r.Count != 0 {
+		t.Fatalf("paid twice: %+v", r)
+	}
+}
+
+func TestMaturedCommissionsArePaidByLaterTransfers(t *testing.T) {
+	h := newBridgeHarness(t)
+	h.mint(t, 0, "300")
+	h.updateFees(t, 100, "3")
+	start := h.now()
+	if _, _, err := h.burn("100"); err != nil {
+		t.Fatal(err)
+	}
+	// A week later an inbound transfer pays the matured commission on its way.
+	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds+60, 0).UTC())
+	h.mint(t, 1, "100")
+	// Inbound 1 % of 100 = 1, plus the matured outbound 3.
+	if got := h.balance(h.collector).Int64(); got != 4 || len(mustEscrows(h)) != 0 {
+		t.Fatalf("collector holds %d, held %d", got, len(mustEscrows(h)))
+	}
+}
+
+func TestHeldCommissionsSurviveGenesisExport(t *testing.T) {
+	h := newBridgeHarness(t)
+	h.mint(t, 0, "300")
+	h.updateFees(t, 100, "3")
+	if _, _, err := h.burn("200"); err != nil {
+		t.Fatal(err)
+	}
+	genesis := h.keeper.ExportGenesis(h.ctx)
+	if len(genesis.OutboundFeeEscrows) != 1 || genesis.Validate() != nil {
+		t.Fatalf("exported %+v (%v)", genesis.OutboundFeeEscrows, genesis.Validate())
+	}
+	duplicate := genesis
+	duplicate.OutboundFeeEscrows = append(duplicate.OutboundFeeEscrows, genesis.OutboundFeeEscrows[0])
+	if duplicate.Validate() == nil {
+		t.Fatal("a duplicate held commission was accepted")
+	}
+	broken := genesis
+	broken.OutboundFeeEscrows = []types.OutboundFeeEscrow{{RequestId: genesis.OutboundFeeEscrows[0].RequestId, Fee: "0", FeeCollector: h.collector.String(), MaturesUnix: 1}}
+	if broken.Validate() == nil {
+		t.Fatal("a zero held commission was accepted")
+	}
+	imported := newBridgeHarness(t)
+	imported.keeper.InitGenesis(imported.ctx, genesis)
+	if escrows := mustEscrows(imported); len(escrows) != 1 || escrows[0].String() != genesis.OutboundFeeEscrows[0].String() {
+		t.Fatalf("imported %+v", escrows)
+	}
+}
+
+// An inbound commission is taken only by the mint: a deposit the chain
+// refuses (here above the per-transfer limit), which the operators refund
+// in full on Cronos, pays nothing.
+func TestRefusedInboundDepositPaysNoCommission(t *testing.T) {
+	h := newBridgeHarness(t)
+	h.updateFees(t, 100, "3")
+	before := h.snapshot()
+	msg := h.attestationMsg(0, "301", h.users[0])
+	h.signAttestation(&msg, testChainID, h.signers[0], h.signers[1])
+	if _, err := h.server.SubmitAttestation(h.ctx, &msg); !errors.Is(err, types.ErrTransferLimitExceeded) {
+		t.Fatalf("over-limit deposit: %v", err)
+	}
+	h.requireUnchanged("refused deposit", before)
+	if h.balance(h.collector).Sign() != 0 {
+		t.Fatal("a refused deposit paid a commission")
+	}
+}
+
+func TestQuoteReportsTodaysRoom(t *testing.T) {
+	h := newBridgeHarness(t) // max transfer 300, daily 1000, outstanding cap 2500
+	server := NewQueryServer(h.keeper)
+	quote := func(direction, amount string) *types.QueryQuoteResponse {
+		t.Helper()
+		response, err := server.Quote(h.ctx, &types.QueryQuoteRequest{Direction: direction, Amount: amount})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+	h.updateFees(t, 100, "3")
+	q := quote("cronos_to_xitcoin", "10")
+	if q.MaxTransferAmount != "300" || q.DailyRemainingAmount != "1000" || q.MaxAmountToday != "300" || q.FeeHoldSeconds != 0 {
+		t.Fatalf("inbound, fresh day: %+v", q)
+	}
+	// Nothing is bridged yet: nothing can go out.
+	if q := quote("xitcoin_to_cronos", "10"); q.MaxAmountToday != "0" || q.FeeHoldSeconds != types.OutboundFeeHoldSeconds {
+		t.Fatalf("outbound without outstanding: %+v", q)
+	}
+	for i, amount := range []string{"300", "300", "300"} {
+		h.mint(t, byte(i), amount)
+	}
+	if q := quote("cronos_to_xitcoin", "10"); q.DailyRemainingAmount != "100" || q.MaxAmountToday != "100" {
+		t.Fatalf("inbound after 900: %+v", q)
+	}
+	// Outbound: the limits count the net, the sender pays net + commission.
+	// Net cap 300: gross 303 gives fee max(3, 3) = 3, net 300.
+	q = quote("xitcoin_to_cronos", "10")
+	if q.MaxTransferAmount != "300" || q.DailyRemainingAmount != "1000" || q.MaxAmountToday != "303" {
+		t.Fatalf("outbound: %+v", q)
+	}
+	if _, _, err := h.burn(q.MaxAmountToday); err != nil {
+		t.Fatalf("burn of the quoted maximum: %v", err)
+	}
+	if _, _, err := h.burn("304"); !errors.Is(err, types.ErrTransferLimitExceeded) {
+		t.Fatalf("burn above the quoted maximum: %v", err)
+	}
+	// The daily room in the outbound direction shrinks by the net amount.
+	if q := quote("xitcoin_to_cronos", "10"); q.DailyRemainingAmount != "700" {
+		t.Fatalf("outbound after a 300 net burn: %+v", q)
 	}
 }

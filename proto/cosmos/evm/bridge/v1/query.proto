@@ -154,6 +154,21 @@ message QueryQuoteResponse {
   uint32 fee_bps = 6;
   string min_outbound_fee = 7;
   int64 height = 8;
+  // max_transfer_amount is the route's per-transfer limit. It applies to
+  // the attested amount inbound and to the net amount outbound.
+  string max_transfer_amount = 9;
+  // daily_remaining_amount is what is left today (UTC day of the queried
+  // block) of the route's daily limit in this direction, in the same terms.
+  string daily_remaining_amount = 10;
+  // max_amount_today is the largest amount, in the terms of the request
+  // (what is locked inbound, what is paid outbound), that the per-transfer,
+  // daily and outstanding limits accept now; "0" if none. Outbound, a
+  // larger burn is refused with nothing lost; inbound, the relayer waits
+  // with a larger deposit until it fits.
+  string max_amount_today = 11;
+  // fee_hold_seconds is how long an outbound commission is held before it
+  // is paid to the collector (0 inbound).
+  int64 fee_hold_seconds = 12;
 }
 
 message QueryRouteRequest {
