@@ -2,6 +2,7 @@ package evmd
 
 import (
 	"context"
+	"errors"
 
 	bridgekeeper "github.com/xitcoin-xtc/pos-chain/x/bridge/keeper"
 	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
@@ -23,10 +24,32 @@ import (
 //   - an outbound transfer to the Cronos bridge vault or to the Cronos XTC
 //     token contract (bridgetypes.CronosEndpoints) is refused. On
 //     xitcoin-testnet-v2-1 the handler stores the Cronos Testnet deployment
-//     (see SetTestnetCronosEndpoints).
+//     (see SetTestnetCronosEndpoints);
+//   - every transfer pays a bridge commission, charged to the client in the
+//     same transaction and sent to a fee collector: inbound
+//     floor(amount * fee_bps / 10000) out of the mint, outbound
+//     max(min_outbound_fee, amount * fee_bps / 10000) on top of the net
+//     amount burned and released on Cronos. The handler stores fee_bps 10
+//     (0.10 %), min_outbound_fee 1 XTC and BridgeFeeCollector (see
+//     SetBridgeFeeDefaults). Only the bridge authority changes them
+//     afterwards (MsgUpdateFeeParams).
 //
-// It adds or removes no store.
+// It adds no store (the commission parameters live under bridge store key
+// 0x0f) and removes none.
 const BridgeHardeningV3UpgradeName = "xitcoin-bridge-hardening-v3"
+
+// BridgeFeeCollector is the Xitcoin account (bech32, or 0x hex) that receives
+// the bridge commissions from the xitcoin-bridge-hardening-v3 upgrade on.
+//
+// PLACEHOLDER: it must be set to the owner's fee collector address before the
+// release is built. While it is empty, the upgrade handler refuses to run and
+// the chain halts at the upgrade height instead of starting without a
+// collector.
+const BridgeFeeCollector = ""
+
+// errBridgeFeeCollectorUnset stops the upgrade while BridgeFeeCollector is
+// the empty placeholder.
+var errBridgeFeeCollectorUnset = errors.New("xitcoin-bridge-hardening-v3: BridgeFeeCollector is not set; build the release with the fee collector address")
 
 // The Cronos Testnet (338) deployment of the xitcoin-testnet-v2-1 route
 // (contracts repository, deployments/cronos-testnet.json).
@@ -38,14 +61,53 @@ const (
 )
 
 func (app EVMD) bridgeHardeningV3Handler(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
+	return app.runBridgeHardeningV3(ctx, fromVM, BridgeFeeCollector)
+}
+
+func (app EVMD) runBridgeHardeningV3(ctx context.Context, fromVM module.VersionMap, feeCollector string) (module.VersionMap, error) {
+	if feeCollector == "" {
+		return nil, errBridgeFeeCollectorUnset
+	}
 	versions, err := app.ModuleManager.RunMigrations(ctx, app.Configurator(), fromVM)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := SetTestnetCronosEndpoints(sdk.UnwrapSDKContext(ctx), app.BridgeKeeper); err != nil {
+	sdkCtx := sdk.UnwrapSDKContext(ctx)
+	if _, err := SetTestnetCronosEndpoints(sdkCtx, app.BridgeKeeper); err != nil {
+		return nil, err
+	}
+	if _, err := SetBridgeFeeDefaults(sdkCtx, app.BridgeKeeper, feeCollector); err != nil {
 		return nil, err
 	}
 	return versions, nil
+}
+
+// SetBridgeFeeDefaults stores the default commission (fee_bps
+// bridgetypes.DefaultFeeBps, min_outbound_fee
+// bridgetypes.DefaultMinOutboundFee) paid to feeCollector, unless commission
+// parameters are already stored (set in genesis or by the authority), and
+// reports whether it wrote them. The collector must be a valid account that
+// is neither a module nor a blocked account.
+func SetBridgeFeeDefaults(ctx sdk.Context, bridge bridgekeeper.Keeper, feeCollector string) (bool, error) {
+	collector, err := bridgetypes.NormalizeFeeCollector(feeCollector)
+	if err != nil {
+		return false, err
+	}
+	if collector == "" {
+		return false, errBridgeFeeCollectorUnset
+	}
+	if bridge.HasFeeParams(ctx) {
+		return false, nil
+	}
+	params := bridgetypes.FeeParams{
+		FeeBps: bridgetypes.DefaultFeeBps, MinOutboundFee: bridgetypes.DefaultMinOutboundFee().String(), FeeCollector: collector,
+	}
+	if err := bridge.SetFeeParams(ctx, params); err != nil {
+		return false, err
+	}
+	ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Info("stored bridge commission",
+		"fee_bps", params.FeeBps, "min_outbound_fee", params.MinOutboundFee, "fee_collector", params.FeeCollector)
+	return true, nil
 }
 
 // SetTestnetCronosEndpoints stores the Cronos Testnet vault and tXTC token as
