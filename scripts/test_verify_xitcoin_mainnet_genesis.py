@@ -6,6 +6,8 @@ or `make test-scripts`.
 
 import base64
 import importlib.util
+import json
+import re
 import unittest
 from pathlib import Path
 
@@ -210,6 +212,162 @@ class BridgeGenesisTest(unittest.TestCase):
         self.rejected(bridge_genesis(outbound_fee_escrows=[
             {"request_id": "0x" + "ab" * 32, "fee": "1", "matures_unix": 1}]), "held outbound commissions")
         VERIFY.validate_bridge(bridge_genesis(outbound_fee_escrows=[]), 1000)
+
+
+
+class AccountAddressTest(unittest.TestCase):
+    def test_base_and_module_accounts(self):
+        self.assertEqual(VERIFY.account_address({"@type": "/cosmos.auth.v1beta1.BaseAccount", "address": "xtc1a"}), "xtc1a")
+        module = {"@type": "/cosmos.auth.v1beta1.ModuleAccount", "base_account": {"address": "xtc1m"},
+                  "name": "validator_incentives", "permissions": []}
+        self.assertEqual(VERIFY.account_address(module), "xtc1m")
+        with self.assertRaises(AssertionError):
+            VERIFY.account_address({"@type": "x"})
+
+    def test_published_testnet_genesis_is_readable(self):
+        # The default --testnet-genesis holds a ModuleAccount
+        # (validator_incentives); reading it must not fail.
+        path = Path(__file__).resolve().parents[1] / "networks/xitcoin-testnet-v2-1/genesis.json"
+        if not path.exists():
+            self.skipTest("networks submodule not checked out")
+        accounts = VERIFY.collect_testnet_identities(VERIFY.load_json(path))[0]
+        # Module accounts are the same on every network: not an identity.
+        self.assertNotIn("xtc1zma26vmakzfumy95xfz4se9nm5j5365xsgk7zy", accounts)
+        self.assertIn("xtc1c2xvgnshda5mmtvg9us88kq92965v4x20ac4hf", accounts)
+
+    def test_module_accounts_are_not_reused_identities(self):
+        module = {"base_account": {"address": "xtc1m"}, "name": "validator_incentives", "permissions": []}
+        self.assertEqual(VERIFY.user_account_addresses([module, {"address": "xtc1a"}]), {"xtc1a"})
+
+
+SLASHING_OK = {
+    "signed_blocks_window": "10000",
+    "min_signed_per_window": "0.050000000000000000",
+    "downtime_jail_duration": "600s",
+    "slash_fraction_double_sign": "0.050000000000000000",
+    "slash_fraction_downtime": "0.000100000000000000",
+}
+
+
+def slashing_genesis(**changes):
+    return {"app_state": {"slashing": {"params": {**SLASHING_OK, **changes}}}}
+
+
+class SlashingTest(unittest.TestCase):
+    def rejected(self, genesis, message):
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.check_slashing(genesis)
+        self.assertIn(message, str(raised.exception))
+
+    def test_reviewed_values(self):
+        VERIFY.check_slashing(slashing_genesis())
+
+    def test_other_values(self):
+        # The xitcoin-testnet-v2-1 values jail after 5 minutes of downtime.
+        self.rejected(slashing_genesis(signed_blocks_window="100"), "signed_blocks_window must be 10000")
+        self.rejected(slashing_genesis(min_signed_per_window="0.5"), "min_signed_per_window must be 0.05")
+        self.rejected(slashing_genesis(slash_fraction_downtime="0.01"), "slash_fraction_downtime must be 0.0001")
+        self.rejected(slashing_genesis(slash_fraction_double_sign="0.01"), "slash_fraction_double_sign must be 0.05")
+        self.rejected(slashing_genesis(downtime_jail_duration="60s"), "downtime_jail_duration must be 600s")
+        self.rejected(slashing_genesis(signed_blocks_window="x"), "must be numbers")
+
+    def test_unjail_headroom(self):
+        # A downtime slash, and a double-sign slash, must leave the
+        # self-delegation of a genesis validator at or above its
+        # min_self_delegation, or MsgUnjail is refused.
+        stake = VERIFY.VALIDATOR_STAKE_ATOMIC
+        minimum = VERIFY.VALIDATOR_MIN_SELF_DELEGATION_ATOMIC
+        self.assertLess(minimum, stake)
+        after_downtime = stake - int(stake * VERIFY.SLASHING_PARAMS["slash_fraction_downtime"])
+        self.assertGreaterEqual(after_downtime, minimum)
+        after_double_sign = stake - int(stake * VERIFY.SLASHING_PARAMS["slash_fraction_double_sign"])
+        # Double signing tombstones the validator: it can never unjail, so
+        # only the downtime slash needs the headroom.
+        self.assertLess(after_double_sign, minimum)
+
+
+class NetworkTest(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_networks(self):
+        self.assertEqual(set(VERIFY.NETWORKS), {"mainnet", "testnet-pq"})
+        self.assertEqual(VERIFY.MAINNET.chain_id, "xitcoin")
+        self.assertEqual(VERIFY.MAINNET.cronos_chain_id, "25")
+        self.assertIsNone(VERIFY.MAINNET.authority)
+        self.assertEqual(VERIFY.TESTNET_PQ.cronos_chain_id, "338")
+
+    def test_testnet_pq_matches_node_configuration(self):
+        # The verifier and evmd/config/network.go must agree on the identity
+        # and the authority of xitcoin-testnet-pq-1.
+        source = (self.ROOT / "evmd/config/network.go").read_text()
+        chain_id = re.search(r'PQTestnetCosmosChainID\s*=\s*"([^"]+)"', source).group(1)
+        authority = re.search(r'PQTestnetAdministrativeMultisigAddress\s*=\s*"([^"]+)"', source).group(1)
+        self.assertEqual(VERIFY.TESTNET_PQ.chain_id, chain_id)
+        self.assertEqual(VERIFY.TESTNET_PQ.authority, authority)
+        self.assertNotEqual(authority, VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG)
+
+    def test_bridge_follows_network(self):
+        pq = bridge_genesis(route_config={"enabled": False, "source_chain_id": "338", "max_outstanding_amount": "1000"},
+                            cronos_asset=VERIFY.TESTNET_PQ.cronos_xtc_contract)
+        VERIFY.validate_bridge(pq, 1000, VERIFY.TESTNET_PQ)
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate_bridge(pq, 1000)
+        self.assertIn("source_chain_id must be 25", str(raised.exception))
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate_bridge(bridge_genesis(), 1000, VERIFY.TESTNET_PQ)
+        self.assertIn("source_chain_id must be 338", str(raised.exception))
+
+
+REHEARSAL = Path(__file__).resolve().parent / "testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json"
+TESTNET_V2 = Path(__file__).resolve().parents[1] / "networks/xitcoin-testnet-v2-1/genesis.json"
+REHEARSAL_BOOTSTRAP = 477_000_000 * VERIFY.ATOMIC_PER_XTC
+
+
+class RehearsalGenesisTest(unittest.TestCase):
+    """End to end: the genesis of the local 4-validator ML-DSA-65 rehearsal
+    of xitcoin-testnet-pq-1, built with init, gentx and collect-gentxs."""
+
+    def setUp(self):
+        if not TESTNET_V2.exists():
+            self.skipTest("networks submodule not checked out")
+        self.candidate = VERIFY.load_json(REHEARSAL)
+        self.testnet = VERIFY.load_json(TESTNET_V2)
+
+    def test_accepted_for_testnet_pq(self):
+        result = VERIFY.validate(self.candidate, self.testnet, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+        self.assertEqual(result["initial_validator_stake_atomic"], 4 * VERIFY.VALIDATOR_STAKE_ATOMIC)
+
+    def test_refused_for_mainnet(self):
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate(self.candidate, self.testnet, REHEARSAL_BOOTSTRAP)
+        self.assertIn("chain ID must be xitcoin", str(raised.exception))
+
+    def test_changes_are_refused(self):
+        cases = [
+            (("app_state", "slashing", "params", "signed_blocks_window"), "100", "signed_blocks_window"),
+            (("app_state", "validator_incentives", "authority"), VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG, "testnet"),
+            (("app_state", "validator_admission", "authority"), "xtc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq9q7xmn",
+             "authority must be"),
+            (("consensus", "params", "validator", "pub_key_types"), ["ed25519"], "ml_dsa_65"),
+            (("app_state", "bridge", "paused"), False, "must be paused"),
+        ]
+        for path, value, message in cases:
+            candidate = json.loads(json.dumps(self.candidate))
+            node = candidate
+            for key in path[:-1]:
+                node = node[key]
+            node[path[-1]] = value
+            with self.assertRaises(AssertionError, msg=path) as raised:
+                VERIFY.validate(candidate, self.testnet, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+            self.assertIn(message, str(raised.exception), path)
+
+    def test_min_self_delegation_equal_to_stake_is_refused(self):
+        candidate = json.loads(json.dumps(self.candidate))
+        message = candidate["app_state"]["genutil"]["gen_txs"][0]["body"]["messages"][0]
+        message["min_self_delegation"] = str(VERIFY.VALIDATOR_STAKE_ATOMIC)
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate(candidate, self.testnet, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+        self.assertIn("4,900,000 XTC", str(raised.exception))
 
 
 if __name__ == "__main__":
