@@ -18,10 +18,10 @@ rules below is gated by height.
 | Guardian pause expiry | any future time | at most 24 hours after the block time |
 | Guardian pause of a paused route | fails with code 17, pause ID not consumed | succeeds, changes nothing, consumes the pause ID, `already_paused = true` |
 | Guardian pause and the stored configuration | failed if any configuration field failed validation | needs only a valid route ID and guardian address |
-| Commission | none | inbound `floor(amount * fee_bps / 10000)` out of the mint; outbound `max(min_outbound_fee, floor(amount * fee_bps / 10000))` paid by the sender, the net amount burned and released; to `fee_collector` |
+| Commission | none | inbound `floor(amount * fee_bps / 10000)` out of the mint, to `fee_collector`; outbound `max(min_outbound_fee, floor(amount * fee_bps / 10000))` paid by the sender, the net amount burned and released, the commission held 7 days by the module then paid to `fee_collector` |
 | Outbound amount not above the commission | — | refused, code 40 (`ErrAmountBelowFee`), nothing changes |
-| Messages | — | `MsgUpdateFeeParams` (bridge authority only; code 41 `ErrInvalidFeeParams`) |
-| Genesis | — | `outbound_daily_usage`, `processed_guardian_pauses`, `cronos_vault`, `cronos_asset`, `fee_params` |
+| Messages | — | `MsgUpdateFeeParams` (bridge authority only; code 41 `ErrInvalidFeeParams`), `MsgCollectOutboundFees` (anyone) |
+| Genesis | — | `outbound_daily_usage`, `processed_guardian_pauses`, `cronos_vault`, `cronos_asset`, `fee_params`, `outbound_fee_escrows` |
 | Queries | — | `OutboundDailyUsage` (`/xitcoin/bridge/v1/outbound_daily_usage`, `xitcoind query bridge outbound-daily-usage`), `FeeParams` (`/xitcoin/bridge/v1/fee_params`, `fee-params`), `Quote` (`/xitcoin/bridge/v1/quote/{direction}/{amount}`, `quote`) |
 
 No signed format changes: the attestation, control action and guardian pause
@@ -39,6 +39,7 @@ refused until the block time comes within 24 hours of it).
 - `0x0e` holds the Cronos endpoints (JSON `{"vault":…,"asset":…}`).
 - `0x06 || pause ID` (consumed guardian pauses) is unchanged, and now
   exported in genesis.
+- `0x10 || matures_unix || request ID` holds each outbound commission until it is paid (JSON `OutboundFeeEscrow`).
 - `0x0f` holds the commission parameters (JSON `{"fee_bps":…,"min_outbound_fee":…,"fee_collector":…}`).
 - `0x0b || request ID` (outbound records) gains `gross_amount` (9) and
   `fee_amount` (10); records written before the upgrade keep them empty.
@@ -98,9 +99,15 @@ upgrade height. Check after the upgrade with
   `AttestationRecord` is unchanged.
 - The `OutboundTransfer` record gains `gross_amount` and `fee_amount`; a
   client that checks the exact set of fields must accept them.
-- Wallets should call `Quote` before signing to show the commission and the
-  net amount; an outbound amount at or below the commission fails with
-  code 40.
+- Wallets should call `Quote` before signing to show the commission, the
+  net amount and `max_amount_today` ("today, at most X"); an outbound
+  amount at or below the commission fails with code 40, one above the room
+  with code 27 or 28, nothing lost.
+- Outbound commissions are held by the bridge module for 7 days, then paid
+  to the collector (event `bridge_outbound_fee_collected`). Xitcoin has no
+  outbound refund path; the hold keeps the full paid amount recoverable by
+  an upgrade during that time. Inbound, a deposit that is never minted pays
+  no commission and its Cronos refund returns the full deposit.
 
 ## Mainnet genesis
 
