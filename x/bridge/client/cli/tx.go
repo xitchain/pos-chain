@@ -9,11 +9,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
+
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/client/tx"
-
-	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 )
 
 // NewTxCmd returns the canonical bridge transaction commands.
@@ -33,6 +33,7 @@ func NewTxCmd() *cobra.Command {
 		NewEmergencyPauseRouteCmd(),
 		NewResumeRouteCmd(),
 		NewUpdateRouteConfigCmd(),
+		NewCollectOutboundFeesCmd(),
 	)
 	return cmd
 }
@@ -236,6 +237,39 @@ func NewInitiateOutboundTransferCmd() *cobra.Command {
 
 	addBridgeTxFlags(cmd)
 	return cmd
+}
+
+// NewCollectOutboundFeesCmd pays the matured outbound commissions (up to 100
+// per transaction) to the current fee collector. Anyone may send it; the
+// sender only pays the transaction fee.
+func NewCollectOutboundFeesCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "collect-outbound-fees",
+		Short: "Pay matured outbound commissions (up to 100) to the current fee collector",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			clientCtx, err := client.GetClientTxContext(cmd)
+			if err != nil {
+				return err
+			}
+			msg, err := newCollectOutboundFeesMsg(clientCtx.GetFromAddress().String())
+			if err != nil {
+				return err
+			}
+			return tx.GenerateOrBroadcastTxCLI(clientCtx, cmd.Flags(), msg)
+		},
+	}
+
+	addBridgeTxFlags(cmd)
+	return cmd
+}
+
+func newCollectOutboundFeesMsg(submitter string) (*types.MsgCollectOutboundFees, error) {
+	msg := &types.MsgCollectOutboundFees{Submitter: submitter}
+	if err := msg.ValidateBasic(); err != nil {
+		return nil, err
+	}
+	return msg, nil
 }
 
 func decodeSignatures(values []string) ([][]byte, error) {
