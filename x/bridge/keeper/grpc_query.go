@@ -261,3 +261,99 @@ func (q queryServer) OutboundTransfer(goCtx context.Context, req *types.QueryOut
 	}
 	return &types.QueryOutboundTransferResponse{Transfer: &record, Height: ctx.BlockHeight()}, nil
 }
+
+func (q queryServer) FeeParams(goCtx context.Context, req *types.QueryFeeParamsRequest) (*types.QueryFeeParamsResponse, error) {
+	if req == nil {
+		return nil, errEmptyRequest
+	}
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	params, err := q.keeper.GetFeeParams(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryFeeParamsResponse{Params: &params, Height: ctx.BlockHeight()}, nil
+}
+
+// Quote computes the commission of a transfer with the current parameters,
+// as SettleInbound and InitiateOutboundTransfer would.
+func (q queryServer) Quote(goCtx context.Context, req *types.QueryQuoteRequest) (*types.QueryQuoteResponse, error) {
+	if req == nil {
+		return nil, errEmptyRequest
+	}
+	amount, err := types.ParseAmount(req.Amount)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	params, err := q.keeper.GetFeeParams(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	var quote types.Quote
+	switch types.Direction(req.Direction) {
+	case types.DirectionCronosToXitcoin:
+		quote, err = params.InboundQuote(amount)
+	case types.DirectionXitcoinToCronos:
+		quote, err = params.OutboundQuote(amount)
+	default:
+		return nil, status.Error(codes.InvalidArgument, "direction must be cronos_to_xitcoin or xitcoin_to_cronos")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	response := &types.QueryQuoteResponse{
+		Direction: req.Direction, Amount: amount.String(), Fee: quote.Fee.String(), NetAmount: quote.Net.String(),
+		MinimumAmount: quote.Minimum.String(), FeeBps: params.FeeBps, MinOutboundFee: params.MinOutboundFee,
+		Height: ctx.BlockHeight(),
+	}
+	if types.Direction(req.Direction) == types.DirectionXitcoinToCronos {
+		response.FeeHoldSeconds = types.OutboundFeeHoldSeconds
+	}
+	if err := q.addTodayRoom(ctx, params, types.Direction(req.Direction), response); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// addTodayRoom fills the route's per-transfer limit, what is left of
+// today's limit in the direction, and the largest amount accepted now. They
+// stay empty when no valid route is configured.
+func (q queryServer) addTodayRoom(ctx sdk.Context, params types.FeeParams, direction types.Direction, response *types.QueryQuoteResponse) error {
+	config, found, err := q.keeper.GetRouteConfig(ctx)
+	if err != nil || !found {
+		return nil //nolint:nilerr // without a valid route the quote has no limits to report
+	}
+	limits, err := config.Limits()
+	if err != nil {
+		return nil //nolint:nilerr // same
+	}
+	outstanding := q.keeper.OutstandingAmount(ctx)
+	var used, room sdkmath.Int
+	if direction == types.DirectionCronosToXitcoin {
+		used = sdkmath.NewIntFromBigInt(q.keeper.DailyUsage(ctx, config.RouteID))
+		// What may still be minted: under the outstanding cap and the
+		// maximum supply.
+		room = remaining(limits.MaxOutstandingAmount, outstanding)
+		if supplyRoom, ok := q.keeper.supplyRoom(ctx); ok {
+			room = sdkmath.MinInt(room, supplyRoom)
+		}
+	} else {
+		used = sdkmath.NewIntFromBigInt(q.keeper.OutboundDailyUsage(ctx, config.RouteID))
+		room = outstanding
+	}
+	daily := remaining(limits.DailyLimit, used)
+	room = sdkmath.MinInt(sdkmath.MinInt(room, daily), limits.MaxTransferAmount)
+	maxToday := room
+	if direction == types.DirectionXitcoinToCronos {
+		// The limits count the net amount; the sender pays it plus the
+		// commission.
+		maxToday, err = params.MaxOutboundGross(room)
+		if err != nil {
+			return status.Error(codes.Internal, err.Error())
+		}
+	}
+	response.MaxTransferAmount = limits.MaxTransferAmount.String()
+	response.DailyRemainingAmount = daily.String()
+	response.MaxAmountToday = maxToday.String()
+	return nil
+}

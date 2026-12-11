@@ -1,13 +1,17 @@
 package evmd
 
 import (
+	"bytes"
 	"math/big"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 
 	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 
+	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	upgradetypes "github.com/cosmos/cosmos-sdk/x/upgrade/types"
 )
 
@@ -31,11 +35,57 @@ func TestBridgeHardeningV3SplitsTheDailyUsage(t *testing.T) {
 	fromVM := app.ModuleManager.GetVersionMap()
 	require.Equal(t, uint64(2), fromVM[bridgetypes.ModuleName])
 	fromVM[bridgetypes.ModuleName] = 1
-	versions, err := app.bridgeHardeningV3Handler(ctx, upgradetypes.Plan{Name: BridgeHardeningV3UpgradeName, Height: ctx.BlockHeight()}, fromVM)
+	// The released handler refuses to run while the fee collector is the
+	// empty placeholder, before changing anything.
+	if BridgeFeeCollector == "" {
+		_, err := app.bridgeHardeningV3Handler(ctx, upgradetypes.Plan{Name: BridgeHardeningV3UpgradeName, Height: ctx.BlockHeight()}, fromVM)
+		require.ErrorIs(t, err, errBridgeFeeCollectorUnset)
+		require.Zero(t, app.BridgeKeeper.OutboundDailyUsage(ctx, route.RouteID).Sign())
+		require.False(t, app.BridgeKeeper.HasFeeParams(ctx))
+	}
+	versions, err := app.runBridgeHardeningV3(ctx, fromVM, testFeeCollector().String())
 	require.NoError(t, err)
 	require.Equal(t, uint64(2), versions[bridgetypes.ModuleName])
 	require.Equal(t, big.NewInt(7), app.BridgeKeeper.DailyUsage(ctx, route.RouteID))
 	require.Equal(t, big.NewInt(7), app.BridgeKeeper.OutboundDailyUsage(ctx, route.RouteID))
+	fees, err := app.BridgeKeeper.GetFeeParams(ctx)
+	require.NoError(t, err)
+	require.Equal(t, bridgetypes.FeeParams{FeeBps: 10, MinOutboundFee: "1000000000000000000", FeeCollector: testFeeCollector().String()}, fees)
+}
+
+func testFeeCollector() sdk.AccAddress { return sdk.AccAddress(bytes.Repeat([]byte{0xfe}, 20)) }
+
+func TestBridgeHardeningV3SetsTheDefaultCommission(t *testing.T) {
+	app, ctx, _ := upgradeTestApp(t)
+
+	// Unset, malformed and module collectors are refused.
+	_, err := SetBridgeFeeDefaults(ctx, app.BridgeKeeper, "")
+	require.ErrorIs(t, err, errBridgeFeeCollectorUnset)
+	_, err = SetBridgeFeeDefaults(ctx, app.BridgeKeeper, "0x1234")
+	require.ErrorIs(t, err, bridgetypes.ErrInvalidFeeParams)
+	_, err = SetBridgeFeeDefaults(ctx, app.BridgeKeeper, authtypes.NewModuleAddress(bridgetypes.ModuleName).String())
+	require.ErrorIs(t, err, bridgetypes.ErrInvalidFeeParams)
+	_, err = SetBridgeFeeDefaults(ctx, app.BridgeKeeper, authtypes.NewModuleAddress(authtypes.FeeCollectorName).String())
+	require.ErrorIs(t, err, bridgetypes.ErrInvalidFeeParams)
+	require.False(t, app.BridgeKeeper.HasFeeParams(ctx))
+
+	// A 0x collector is stored in bech32.
+	written, err := SetBridgeFeeDefaults(ctx, app.BridgeKeeper, common.BytesToAddress(testFeeCollector()).Hex())
+	require.NoError(t, err)
+	require.True(t, written)
+	fees, err := app.BridgeKeeper.GetFeeParams(ctx)
+	require.NoError(t, err)
+	require.Equal(t, testFeeCollector().String(), fees.FeeCollector)
+	require.Equal(t, bridgetypes.DefaultFeeBps, fees.FeeBps)
+
+	// Parameters already stored are kept.
+	other := sdk.AccAddress(bytes.Repeat([]byte{0xfd}, 20)).String()
+	written, err = SetBridgeFeeDefaults(ctx, app.BridgeKeeper, other)
+	require.NoError(t, err)
+	require.False(t, written)
+	fees, err = app.BridgeKeeper.GetFeeParams(ctx)
+	require.NoError(t, err)
+	require.Equal(t, testFeeCollector().String(), fees.FeeCollector)
 }
 
 func withEnabled(route bridgetypes.RouteConfig) bridgetypes.RouteConfig {

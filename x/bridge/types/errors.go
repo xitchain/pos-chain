@@ -60,4 +60,8 @@ var (
 	// ErrSignerSetVersionExhausted rejects a signer rotation once the signer
 	// set version has reached MaxSignerSetVersion.
 	ErrSignerSetVersionExhausted = errorsmod.Register(ModuleName, 39, "bridge signer set version cannot be increased")
+
+	// Commissions.
+	ErrAmountBelowFee   = errorsmod.Register(ModuleName, 40, "bridge amount does not exceed the commission")
+	ErrInvalidFeeParams = errorsmod.Register(ModuleName, 41, "invalid bridge commission parameters")
 )

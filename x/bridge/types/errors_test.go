@@ -53,6 +53,8 @@ var registeredErrorCodes = []struct {
 	{ErrGuardianPauseRouteMismatch, 37},
 	{ErrGuardianPauseExpired, 38},
 	{ErrSignerSetVersionExhausted, 39},
+	{ErrAmountBelowFee, 40},
+	{ErrInvalidFeeParams, 41},
 }
 
 func TestRegisteredErrorCodesAreStable(t *testing.T) {

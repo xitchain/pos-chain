@@ -162,6 +162,8 @@ class IBCClosedTest(unittest.TestCase):
 
 
 MAINNET_VAULT = "0x1c94273C0b199b139D82da3786C9eCbE189D5919"
+MAINNET_FEES = {"fee_bps": 10, "min_outbound_fee": "1000000000000000000",
+                "fee_collector": "xtc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq9q7xmn"}
 
 
 def bridge_genesis(**extra):
@@ -169,6 +171,7 @@ def bridge_genesis(**extra):
         "paused": True, "outstanding_amount": "1000",
         "route_config": {"enabled": False, "source_chain_id": "25", "max_outstanding_amount": "1000"},
         "cronos_asset": VERIFY.CRONOS_XTC_CONTRACT, "cronos_vault": MAINNET_VAULT,
+        "fee_params": dict(MAINNET_FEES),
     }
     bridge.update(extra)
     return {key: value for key, value in bridge.items() if value is not None}
@@ -189,9 +192,24 @@ class BridgeGenesisTest(unittest.TestCase):
                       "0x000000000000000000000000000000000000dEaD", VERIFY.CRONOS_XTC_CONTRACT.lower(), 7):
             self.rejected(bridge_genesis(cronos_vault=vault), "Cronos bridge vault")
 
+    def test_commission(self):
+        VERIFY.validate_bridge(bridge_genesis(), 1000)
+        self.rejected(bridge_genesis(fee_params=None), "fee_params is required")
+        self.rejected(bridge_genesis(fee_params={**MAINNET_FEES, "extra": 1}), "fee_params is required")
+        for bps in (0, 9, 11, 100, "10"):
+            self.rejected(bridge_genesis(fee_params={**MAINNET_FEES, "fee_bps": bps}), "fee_bps must be 10")
+        for minimum in (None, "0", "1", 10**18, "01000000000000000000"):
+            self.rejected(bridge_genesis(fee_params={**MAINNET_FEES, "min_outbound_fee": minimum}), "1 XTC")
+        for collector in (None, "", "cosmos1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnrql8a", "0x" + "fe" * 20,
+                          VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG, "xtc1short"):
+            self.rejected(bridge_genesis(fee_params={**MAINNET_FEES, "fee_collector": collector}), "fee_collector")
+
     def test_nothing_pre_consumed(self):
         self.rejected(bridge_genesis(outbound_daily_usage={"utc_day": 1, "amount": "1"}), "daily usage")
         self.rejected(bridge_genesis(processed_guardian_pauses=["0x" + "ab" * 32]), "guardian pauses")
+        self.rejected(bridge_genesis(outbound_fee_escrows=[
+            {"request_id": "0x" + "ab" * 32, "fee": "1", "matures_unix": 1}]), "held outbound commissions")
+        VERIFY.validate_bridge(bridge_genesis(outbound_fee_escrows=[]), 1000)
 
 
 if __name__ == "__main__":

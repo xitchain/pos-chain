@@ -29,11 +29,23 @@ type BankKeeper interface {
 	SendCoinsFromModuleToAccount(ctx context.Context, senderModule string, recipientAddr sdk.AccAddress, amt sdk.Coins) error
 	SendCoinsFromAccountToModule(ctx context.Context, senderAddr sdk.AccAddress, recipientModule string, amt sdk.Coins) error
 	GetSupply(ctx context.Context, denom string) sdk.Coin
+	GetBalance(ctx context.Context, addr sdk.AccAddress, denom string) sdk.Coin
 	BlockedAddr(addr sdk.AccAddress) bool
 }
 
 // Authority returns the account allowed to initialize the first route.
 func (k Keeper) Authority() string { return k.authority }
+
+// supplyRoom is how much can still be minted under the maximum supply.
+func (k Keeper) supplyRoom(ctx sdk.Context) (sdkmath.Int, bool) {
+	if k.bankKeeper == nil {
+		return sdkmath.Int{}, false
+	}
+	return remaining(k.maxSupply, k.bankKeeper.GetSupply(ctx, k.nativeDenom).Amount), true
+}
+
+// NativeDenom is the denomination the bridge mints and burns.
+func (k Keeper) NativeDenom() string { return k.nativeDenom }
 
 func NewKeeper(storeKey storetypes.StoreKey) Keeper {
 	return Keeper{storeKey: storeKey}

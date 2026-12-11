@@ -222,7 +222,9 @@ type OutboundTransferRecord struct {
 	Sender string `protobuf:"bytes,3,opt,name=sender,proto3" json:"sender,omitempty"`
 	// destination is the Cronos recipient in its EIP-55 form.
 	Destination string `protobuf:"bytes,4,opt,name=destination,proto3" json:"destination,omitempty"`
-	// amount is the burned amount in atomic units, canonical decimal.
+	// amount is the net amount in atomic units, canonical decimal: the amount
+	// burned on Xitcoin, hashed into the request ID and released by the Cronos
+	// vault.
 	Amount string `protobuf:"bytes,5,opt,name=amount,proto3" json:"amount,omitempty"`
 	// nonce is the outbound nonce hashed into the request ID.
 	Nonce uint64 `protobuf:"varint,6,opt,name=nonce,proto3" json:"nonce,omitempty"`
@@ -231,6 +233,12 @@ type OutboundTransferRecord struct {
 	// tx_hash is the SHA-256 hash of the burning transaction bytes, uppercase
 	// hex without 0x.
 	TxHash string `protobuf:"bytes,8,opt,name=tx_hash,json=txHash,proto3" json:"tx_hash,omitempty"`
+	// gross_amount is the amount the sender paid (amount + fee_amount), and
+	// fee_amount the bridge commission sent to the fee collector, both
+	// canonical decimals. Both are empty in a record written before
+	// commissions existed (gross = amount, no fee).
+	GrossAmount string `protobuf:"bytes,9,opt,name=gross_amount,json=grossAmount,proto3" json:"gross_amount,omitempty"`
+	FeeAmount   string `protobuf:"bytes,10,opt,name=fee_amount,json=feeAmount,proto3" json:"fee_amount,omitempty"`
 }
 
 func (m *OutboundTransferRecord) Reset()         { *m = OutboundTransferRecord{} }
@@ -322,48 +330,211 @@ func (m *OutboundTransferRecord) GetTxHash() string {
 	return ""
 }
 
+func (m *OutboundTransferRecord) GetGrossAmount() string {
+	if m != nil {
+		return m.GrossAmount
+	}
+	return ""
+}
+
+func (m *OutboundTransferRecord) GetFeeAmount() string {
+	if m != nil {
+		return m.FeeAmount
+	}
+	return ""
+}
+
+// OutboundFeeEscrow is the commission of one outbound transfer, held by the
+// bridge module account until matures_unix and then paid, by
+// MsgCollectOutboundFees, to the fee collector in force at that time (store
+// key 0x10 || matures_unix || request ID). It is never burned.
+type OutboundFeeEscrow struct {
+	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// fee is the held commission in atomic units, canonical decimal.
+	Fee string `protobuf:"bytes,2,opt,name=fee,proto3" json:"fee,omitempty"`
+	// matures_unix is the block time of the burn plus the holding period, or
+	// a later time when a payout failed and was deferred.
+	MaturesUnix int64 `protobuf:"varint,4,opt,name=matures_unix,json=maturesUnix,proto3" json:"matures_unix,omitempty"`
+}
+
+func (m *OutboundFeeEscrow) Reset()         { *m = OutboundFeeEscrow{} }
+func (m *OutboundFeeEscrow) String() string { return proto.CompactTextString(m) }
+func (*OutboundFeeEscrow) ProtoMessage()    {}
+func (*OutboundFeeEscrow) Descriptor() ([]byte, []int) {
+	return fileDescriptor_e5504a5a587005ee, []int{2}
+}
+func (m *OutboundFeeEscrow) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *OutboundFeeEscrow) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_OutboundFeeEscrow.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *OutboundFeeEscrow) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_OutboundFeeEscrow.Merge(m, src)
+}
+func (m *OutboundFeeEscrow) XXX_Size() int {
+	return m.Size()
+}
+func (m *OutboundFeeEscrow) XXX_DiscardUnknown() {
+	xxx_messageInfo_OutboundFeeEscrow.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_OutboundFeeEscrow proto.InternalMessageInfo
+
+func (m *OutboundFeeEscrow) GetRequestId() string {
+	if m != nil {
+		return m.RequestId
+	}
+	return ""
+}
+
+func (m *OutboundFeeEscrow) GetFee() string {
+	if m != nil {
+		return m.Fee
+	}
+	return ""
+}
+
+func (m *OutboundFeeEscrow) GetMaturesUnix() int64 {
+	if m != nil {
+		return m.MaturesUnix
+	}
+	return 0
+}
+
+// FeeParams are the bridge commission parameters, stored at bridge store key
+// 0x0f and changed only by the bridge authority (MsgUpdateFeeParams). The
+// commission is paid by the client, in the transaction that mints or burns.
+type FeeParams struct {
+	// fee_bps is the commission in basis points of the amount (10 = 0.10 %),
+	// at most 100 (1 %).
+	FeeBps uint32 `protobuf:"varint,1,opt,name=fee_bps,json=feeBps,proto3" json:"fee_bps,omitempty"`
+	// min_outbound_fee is the minimum commission of an outbound transfer in
+	// atomic units, canonical decimal ("0" for none), at most 100 XTC. It
+	// covers the CRO gas of the release on Cronos.
+	MinOutboundFee string `protobuf:"bytes,2,opt,name=min_outbound_fee,json=minOutboundFee,proto3" json:"min_outbound_fee,omitempty"`
+	// fee_collector is the Xitcoin account (bech32) that receives the
+	// commissions. Required when a commission can be charged; never a module
+	// or blocked account.
+	FeeCollector string `protobuf:"bytes,3,opt,name=fee_collector,json=feeCollector,proto3" json:"fee_collector,omitempty"`
+}
+
+func (m *FeeParams) Reset()         { *m = FeeParams{} }
+func (m *FeeParams) String() string { return proto.CompactTextString(m) }
+func (*FeeParams) ProtoMessage()    {}
+func (*FeeParams) Descriptor() ([]byte, []int) {
+	return fileDescriptor_e5504a5a587005ee, []int{3}
+}
+func (m *FeeParams) XXX_Unmarshal(b []byte) error {
+	return m.Unmarshal(b)
+}
+func (m *FeeParams) XXX_Marshal(b []byte, deterministic bool) ([]byte, error) {
+	if deterministic {
+		return xxx_messageInfo_FeeParams.Marshal(b, m, deterministic)
+	} else {
+		b = b[:cap(b)]
+		n, err := m.MarshalToSizedBuffer(b)
+		if err != nil {
+			return nil, err
+		}
+		return b[:n], nil
+	}
+}
+func (m *FeeParams) XXX_Merge(src proto.Message) {
+	xxx_messageInfo_FeeParams.Merge(m, src)
+}
+func (m *FeeParams) XXX_Size() int {
+	return m.Size()
+}
+func (m *FeeParams) XXX_DiscardUnknown() {
+	xxx_messageInfo_FeeParams.DiscardUnknown(m)
+}
+
+var xxx_messageInfo_FeeParams proto.InternalMessageInfo
+
+func (m *FeeParams) GetFeeBps() uint32 {
+	if m != nil {
+		return m.FeeBps
+	}
+	return 0
+}
+
+func (m *FeeParams) GetMinOutboundFee() string {
+	if m != nil {
+		return m.MinOutboundFee
+	}
+	return ""
+}
+
+func (m *FeeParams) GetFeeCollector() string {
+	if m != nil {
+		return m.FeeCollector
+	}
+	return ""
+}
+
 func init() {
 	proto.RegisterType((*AttestationRecord)(nil), "cosmos.evm.bridge.v1.AttestationRecord")
 	proto.RegisterType((*OutboundTransferRecord)(nil), "cosmos.evm.bridge.v1.OutboundTransferRecord")
+	proto.RegisterType((*OutboundFeeEscrow)(nil), "cosmos.evm.bridge.v1.OutboundFeeEscrow")
+	proto.RegisterType((*FeeParams)(nil), "cosmos.evm.bridge.v1.FeeParams")
 }
 
 func init() { proto.RegisterFile("cosmos/evm/bridge/v1/bridge.proto", fileDescriptor_e5504a5a587005ee) }
 
 var fileDescriptor_e5504a5a587005ee = []byte{
-	// 525 bytes of a gzipped FileDescriptorProto
-	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x7c, 0x93, 0xcb, 0x6e, 0xd3, 0x40,
-	0x14, 0x86, 0x6b, 0x9a, 0xeb, 0x24, 0x69, 0xcb, 0x28, 0x0a, 0x46, 0xa2, 0x56, 0x5a, 0x04, 0xca,
-	0x82, 0xc6, 0x54, 0x3c, 0x01, 0x97, 0x05, 0x59, 0x21, 0x85, 0xcb, 0x82, 0x8d, 0x35, 0xf1, 0x9c,
-	0xd8, 0x23, 0x35, 0x33, 0x66, 0x66, 0x1c, 0xb9, 0x6f, 0xc1, 0x43, 0xf0, 0x30, 0x2c, 0xbb, 0x64,
-	0x89, 0x92, 0x25, 0x2f, 0x81, 0xe6, 0x92, 0xc4, 0x48, 0xc0, 0xce, 0xe7, 0x3b, 0xbf, 0xcf, 0x7d,
-	0xd0, 0x45, 0x2a, 0xd4, 0x4a, 0xa8, 0x18, 0xd6, 0xab, 0x78, 0x21, 0x19, 0xcd, 0x20, 0x5e, 0x5f,
-	0xfb, 0xaf, 0x69, 0x21, 0x85, 0x16, 0x78, 0xe8, 0x24, 0x53, 0x58, 0xaf, 0xa6, 0xde, 0xb1, 0xbe,
-	0xbe, 0xfc, 0xd6, 0x40, 0xf7, 0x5f, 0x6a, 0x0d, 0x4a, 0x13, 0xcd, 0x04, 0x9f, 0x43, 0x2a, 0x24,
-	0xc5, 0x4f, 0xd0, 0x09, 0x39, 0xc0, 0x84, 0xd1, 0x30, 0x18, 0x07, 0x93, 0xee, 0x7c, 0x50, 0xa3,
-	0x33, 0x8a, 0x1f, 0xa2, 0x8e, 0x14, 0xa5, 0x06, 0x23, 0xb8, 0x67, 0x05, 0x6d, 0x6b, 0xcf, 0x28,
-	0x7e, 0x84, 0xba, 0x94, 0x49, 0x48, 0x8d, 0x32, 0x3c, 0xb6, 0xbe, 0x03, 0xc0, 0x4f, 0xd1, 0xa9,
-	0x12, 0xa5, 0x4c, 0x21, 0x49, 0x73, 0xc2, 0x6c, 0x82, 0x86, 0x4b, 0xe0, 0xf0, 0x6b, 0x43, 0x67,
-	0x14, 0x9f, 0x23, 0xe4, 0x75, 0x12, 0x96, 0x61, 0xd3, 0x85, 0x71, 0x64, 0x0e, 0x4b, 0x3c, 0x44,
-	0x4d, 0x2e, 0x78, 0x0a, 0x61, 0x6b, 0x1c, 0x4c, 0x1a, 0x73, 0x67, 0x98, 0xd4, 0x12, 0x52, 0x56,
-	0x30, 0xe0, 0x3a, 0x6c, 0xbb, 0x7f, 0xf6, 0x00, 0x8f, 0x50, 0x8b, 0xac, 0x44, 0xc9, 0x75, 0xd8,
-	0xb1, 0x2e, 0x6f, 0xe1, 0xc7, 0x68, 0x40, 0x81, 0xd0, 0x1b, 0xc6, 0x21, 0x29, 0x39, 0xab, 0xc2,
-	0xee, 0x38, 0x98, 0x1c, 0xcf, 0xfb, 0x3b, 0xf8, 0x91, 0xb3, 0x0a, 0x3f, 0x43, 0x58, 0xb1, 0x8c,
-	0x83, 0x4c, 0x14, 0xe8, 0x64, 0x0d, 0x52, 0x99, 0xf6, 0x90, 0xcd, 0x7e, 0xe6, 0x3c, 0xef, 0x41,
-	0x7f, 0x72, 0xdc, 0x14, 0x42, 0x8a, 0x42, 0x0a, 0xa3, 0x0b, 0x7b, 0xe3, 0x63, 0x53, 0xc8, 0x1e,
-	0xe0, 0xe7, 0x68, 0x48, 0x41, 0x69, 0xc6, 0xdd, 0x8c, 0xf7, 0x83, 0xe8, 0xdb, 0xb2, 0x70, 0xcd,
-	0xb7, 0x9b, 0xc6, 0x05, 0xea, 0x17, 0xe4, 0xf6, 0x46, 0x10, 0x9a, 0xe4, 0x44, 0xe5, 0xe1, 0xc0,
-	0x2a, 0x7b, 0x9e, 0xbd, 0x25, 0x2a, 0x37, 0x8b, 0x33, 0x65, 0x30, 0x9e, 0x25, 0x94, 0x65, 0xa0,
-	0x74, 0x78, 0xe2, 0xe7, 0xea, 0xe8, 0x1b, 0x0b, 0xcd, 0x10, 0x72, 0x60, 0x59, 0xae, 0xc3, 0x53,
-	0xdb, 0xa5, 0xb7, 0xf0, 0x03, 0xd4, 0xd6, 0x95, 0x0b, 0x7e, 0xe6, 0xa6, 0xa3, 0x2b, 0x13, 0xf7,
-	0xf2, 0x57, 0x80, 0x46, 0xef, 0x4a, 0xbd, 0x10, 0x25, 0xa7, 0x1f, 0x24, 0xe1, 0x6a, 0x09, 0xd2,
-	0xdf, 0xca, 0x39, 0x42, 0x12, 0xbe, 0x94, 0xa0, 0xf4, 0xe1, 0x4e, 0xba, 0x9e, 0xfc, 0xff, 0x46,
-	0x46, 0xa8, 0xa5, 0x80, 0x53, 0x90, 0xfe, 0x40, 0xbc, 0x85, 0xc7, 0xa8, 0x57, 0xeb, 0xde, 0x5f,
-	0x46, 0x1d, 0xd5, 0x96, 0xd8, 0xfc, 0x63, 0x89, 0x7f, 0x3f, 0x88, 0x43, 0xb7, 0xed, 0x7f, 0x75,
-	0xdb, 0xa9, 0x77, 0xfb, 0x6a, 0xf6, 0x7d, 0x13, 0x05, 0x77, 0x9b, 0x28, 0xf8, 0xb9, 0x89, 0x82,
-	0xaf, 0xdb, 0xe8, 0xe8, 0x6e, 0x1b, 0x1d, 0xfd, 0xd8, 0x46, 0x47, 0x9f, 0xe3, 0x8c, 0xe9, 0xbc,
-	0x5c, 0x4c, 0x53, 0xb1, 0x8a, 0x2b, 0xa6, 0x53, 0xc1, 0xf8, 0x55, 0xa5, 0xd3, 0xb8, 0x10, 0xea,
-	0xca, 0x6e, 0x30, 0xae, 0x76, 0xef, 0x4f, 0xdf, 0x16, 0xa0, 0x16, 0x2d, 0xfb, 0xf8, 0x5e, 0xfc,
-	0x0e, 0x00, 0x00, 0xff, 0xff, 0xbf, 0x79, 0xcf, 0xe1, 0xa1, 0x03, 0x00, 0x00,
+	// 668 bytes of a gzipped FileDescriptorProto
+	0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x84, 0x94, 0xcb, 0x6e, 0x1a, 0x4b,
+	0x10, 0x86, 0x8d, 0xc1, 0x5c, 0x0a, 0xb0, 0x71, 0xcb, 0xf2, 0x99, 0x23, 0x1d, 0x23, 0xcc, 0x51,
+	0x22, 0x16, 0x31, 0xc4, 0xca, 0x13, 0xd8, 0x4e, 0xac, 0x90, 0x4d, 0x22, 0x72, 0x59, 0x64, 0x33,
+	0x1a, 0xa6, 0x6b, 0xa0, 0x25, 0xa6, 0x7b, 0xd2, 0xdd, 0x43, 0xb0, 0x94, 0x87, 0xc8, 0x43, 0x64,
+	0x9b, 0xf7, 0xc8, 0xd2, 0xcb, 0x2c, 0x23, 0xfb, 0x45, 0xa2, 0xbe, 0x60, 0xc6, 0x52, 0x2e, 0xbb,
+	0xa9, 0xaf, 0x8a, 0xae, 0xbf, 0xfe, 0x2e, 0x1a, 0x8e, 0x63, 0xa1, 0x52, 0xa1, 0x46, 0xb8, 0x4c,
+	0x47, 0x53, 0xc9, 0xe8, 0x0c, 0x47, 0xcb, 0x53, 0xff, 0x35, 0xcc, 0xa4, 0xd0, 0x82, 0x1c, 0xb8,
+	0x92, 0x21, 0x2e, 0xd3, 0xa1, 0x4f, 0x2c, 0x4f, 0xfb, 0x5f, 0x2a, 0xb0, 0x7f, 0xa6, 0x35, 0x2a,
+	0x1d, 0x69, 0x26, 0xf8, 0x04, 0x63, 0x21, 0x29, 0x79, 0x00, 0xbb, 0xd1, 0x06, 0x86, 0x8c, 0x06,
+	0xa5, 0x5e, 0x69, 0xd0, 0x98, 0xb4, 0x0b, 0x74, 0x4c, 0xc9, 0xbf, 0x50, 0x97, 0x22, 0xd7, 0x68,
+	0x0a, 0xb6, 0x6d, 0x41, 0xcd, 0xc6, 0x63, 0x4a, 0xfe, 0x83, 0x06, 0x65, 0x12, 0x63, 0x53, 0x19,
+	0x94, 0x6d, 0x6e, 0x03, 0xc8, 0x43, 0xd8, 0x53, 0x22, 0x97, 0x31, 0x86, 0xf1, 0x3c, 0x62, 0xb6,
+	0x41, 0xc5, 0x35, 0x70, 0xf8, 0xc2, 0xd0, 0x31, 0x25, 0x47, 0x00, 0xbe, 0x4e, 0x62, 0x12, 0xec,
+	0xb8, 0x63, 0x1c, 0x99, 0x60, 0x42, 0x0e, 0x60, 0x87, 0x0b, 0x1e, 0x63, 0x50, 0xed, 0x95, 0x06,
+	0x95, 0x89, 0x0b, 0x4c, 0x6b, 0x89, 0x31, 0xcb, 0x18, 0x72, 0x1d, 0xd4, 0xdc, 0x6f, 0xee, 0x00,
+	0x39, 0x84, 0x6a, 0x94, 0x8a, 0x9c, 0xeb, 0xa0, 0x6e, 0x53, 0x3e, 0x22, 0xff, 0x43, 0x9b, 0x62,
+	0x44, 0x17, 0x8c, 0x63, 0x98, 0x73, 0xb6, 0x0a, 0x1a, 0xbd, 0xd2, 0xa0, 0x3c, 0x69, 0xad, 0xe1,
+	0x5b, 0xce, 0x56, 0xe4, 0x11, 0x10, 0xc5, 0x66, 0x1c, 0x65, 0xa8, 0x50, 0x87, 0x4b, 0x94, 0xca,
+	0x8c, 0x07, 0xb6, 0x7b, 0xc7, 0x65, 0x5e, 0xa3, 0x7e, 0xe7, 0xb8, 0x11, 0x12, 0x65, 0x99, 0x14,
+	0xa6, 0x2e, 0x68, 0xf6, 0xca, 0x46, 0xc8, 0x1d, 0x20, 0x8f, 0xe1, 0x80, 0xa2, 0xd2, 0x8c, 0x3b,
+	0x8f, 0xef, 0x8c, 0x68, 0x59, 0x59, 0xa4, 0x90, 0x5b, 0xbb, 0x71, 0x0c, 0xad, 0x2c, 0xba, 0x5a,
+	0x88, 0x88, 0x86, 0xf3, 0x48, 0xcd, 0x83, 0xb6, 0xad, 0x6c, 0x7a, 0xf6, 0x3c, 0x52, 0x73, 0x73,
+	0x71, 0x46, 0x06, 0xe3, 0xb3, 0x90, 0xb2, 0x19, 0x2a, 0x1d, 0xec, 0x7a, 0x5f, 0x1d, 0x7d, 0x6a,
+	0xa1, 0x31, 0x61, 0x8e, 0x6c, 0x36, 0xd7, 0xc1, 0x9e, 0x9d, 0xd2, 0x47, 0xe4, 0x1f, 0xa8, 0xe9,
+	0x95, 0x3b, 0xbc, 0xe3, 0xdc, 0xd1, 0x2b, 0x73, 0x6e, 0xff, 0xeb, 0x36, 0x1c, 0xbe, 0xcc, 0xf5,
+	0x54, 0xe4, 0x9c, 0xbe, 0x91, 0x11, 0x57, 0x09, 0x4a, 0xbf, 0x2b, 0x47, 0x00, 0x12, 0x3f, 0xe4,
+	0xa8, 0xf4, 0x66, 0x4f, 0x1a, 0x9e, 0xfc, 0x79, 0x47, 0x0e, 0xa1, 0xaa, 0x90, 0x53, 0x94, 0x7e,
+	0x41, 0x7c, 0x44, 0x7a, 0xd0, 0x2c, 0x4c, 0xef, 0x37, 0xa3, 0x88, 0x0a, 0x97, 0xb8, 0x73, 0xef,
+	0x12, 0x7f, 0xbd, 0x10, 0x9b, 0x69, 0x6b, 0xbf, 0x9b, 0xb6, 0x5e, 0x9c, 0xd6, 0x18, 0x3d, 0x93,
+	0x42, 0xa9, 0xd0, 0x37, 0x69, 0x38, 0x05, 0x96, 0x9d, 0xb9, 0x4e, 0x47, 0x00, 0x09, 0xe2, 0xba,
+	0x00, 0xdc, 0xd4, 0x09, 0xa2, 0x4b, 0xf7, 0x3f, 0xc1, 0xfe, 0xda, 0xae, 0x4b, 0xc4, 0x67, 0x2a,
+	0x96, 0xe2, 0xe3, 0xdf, 0x9c, 0xea, 0x40, 0x39, 0x41, 0xf4, 0x26, 0x99, 0x4f, 0xa3, 0x23, 0x8d,
+	0x74, 0x2e, 0x51, 0xb9, 0x95, 0xac, 0x58, 0xf9, 0x4d, 0xcf, 0xcc, 0x46, 0xbe, 0xa8, 0xd4, 0xcb,
+	0x9d, 0xca, 0xa4, 0x6d, 0xb4, 0xc4, 0x62, 0xb1, 0xc0, 0x58, 0x0b, 0xd9, 0x57, 0xd0, 0xb8, 0x44,
+	0x7c, 0x15, 0xc9, 0x28, 0x55, 0x66, 0x4a, 0x93, 0x9d, 0x66, 0xca, 0xb6, 0x6c, 0x4f, 0xaa, 0x09,
+	0xe2, 0x79, 0xa6, 0xc8, 0x00, 0x3a, 0x29, 0xe3, 0xa1, 0xf0, 0x3a, 0xc3, 0x4d, 0xf3, 0xdd, 0x94,
+	0xf1, 0x82, 0x7c, 0xf3, 0xdf, 0xb8, 0xd7, 0xc0, 0xdf, 0x57, 0x2b, 0x41, 0xbc, 0x58, 0xb3, 0xf3,
+	0xf1, 0xb7, 0x9b, 0x6e, 0xe9, 0xfa, 0xa6, 0x5b, 0xfa, 0x71, 0xd3, 0x2d, 0x7d, 0xbe, 0xed, 0x6e,
+	0x5d, 0xdf, 0x76, 0xb7, 0xbe, 0xdf, 0x76, 0xb7, 0xde, 0x8f, 0x66, 0x4c, 0xcf, 0xf3, 0xe9, 0x30,
+	0x16, 0xe9, 0x68, 0xc5, 0x74, 0x2c, 0x18, 0x3f, 0x59, 0xe9, 0x78, 0x94, 0x09, 0x75, 0x62, 0xd7,
+	0x7e, 0xb4, 0x5a, 0x3f, 0x5a, 0xfa, 0x2a, 0x43, 0x35, 0xad, 0xda, 0x17, 0xeb, 0xc9, 0xcf, 0x00,
+	0x00, 0x00, 0xff, 0xff, 0xe4, 0xd5, 0xfa, 0xcc, 0xd6, 0x04, 0x00, 0x00,
 }
 
 func (m *AttestationRecord) Marshal() (dAtA []byte, err error) {
@@ -517,6 +688,20 @@ func (m *OutboundTransferRecord) MarshalToSizedBuffer(dAtA []byte) (int, error) 
 	_ = i
 	var l int
 	_ = l
+	if len(m.FeeAmount) > 0 {
+		i -= len(m.FeeAmount)
+		copy(dAtA[i:], m.FeeAmount)
+		i = encodeVarintBridge(dAtA, i, uint64(len(m.FeeAmount)))
+		i--
+		dAtA[i] = 0x52
+	}
+	if len(m.GrossAmount) > 0 {
+		i -= len(m.GrossAmount)
+		copy(dAtA[i:], m.GrossAmount)
+		i = encodeVarintBridge(dAtA, i, uint64(len(m.GrossAmount)))
+		i--
+		dAtA[i] = 0x4a
+	}
 	if len(m.TxHash) > 0 {
 		i -= len(m.TxHash)
 		copy(dAtA[i:], m.TxHash)
@@ -568,6 +753,90 @@ func (m *OutboundTransferRecord) MarshalToSizedBuffer(dAtA []byte) (int, error) 
 		i = encodeVarintBridge(dAtA, i, uint64(len(m.RequestId)))
 		i--
 		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *OutboundFeeEscrow) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *OutboundFeeEscrow) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *OutboundFeeEscrow) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if m.MaturesUnix != 0 {
+		i = encodeVarintBridge(dAtA, i, uint64(m.MaturesUnix))
+		i--
+		dAtA[i] = 0x20
+	}
+	if len(m.Fee) > 0 {
+		i -= len(m.Fee)
+		copy(dAtA[i:], m.Fee)
+		i = encodeVarintBridge(dAtA, i, uint64(len(m.Fee)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if len(m.RequestId) > 0 {
+		i -= len(m.RequestId)
+		copy(dAtA[i:], m.RequestId)
+		i = encodeVarintBridge(dAtA, i, uint64(len(m.RequestId)))
+		i--
+		dAtA[i] = 0xa
+	}
+	return len(dAtA) - i, nil
+}
+
+func (m *FeeParams) Marshal() (dAtA []byte, err error) {
+	size := m.Size()
+	dAtA = make([]byte, size)
+	n, err := m.MarshalToSizedBuffer(dAtA[:size])
+	if err != nil {
+		return nil, err
+	}
+	return dAtA[:n], nil
+}
+
+func (m *FeeParams) MarshalTo(dAtA []byte) (int, error) {
+	size := m.Size()
+	return m.MarshalToSizedBuffer(dAtA[:size])
+}
+
+func (m *FeeParams) MarshalToSizedBuffer(dAtA []byte) (int, error) {
+	i := len(dAtA)
+	_ = i
+	var l int
+	_ = l
+	if len(m.FeeCollector) > 0 {
+		i -= len(m.FeeCollector)
+		copy(dAtA[i:], m.FeeCollector)
+		i = encodeVarintBridge(dAtA, i, uint64(len(m.FeeCollector)))
+		i--
+		dAtA[i] = 0x1a
+	}
+	if len(m.MinOutboundFee) > 0 {
+		i -= len(m.MinOutboundFee)
+		copy(dAtA[i:], m.MinOutboundFee)
+		i = encodeVarintBridge(dAtA, i, uint64(len(m.MinOutboundFee)))
+		i--
+		dAtA[i] = 0x12
+	}
+	if m.FeeBps != 0 {
+		i = encodeVarintBridge(dAtA, i, uint64(m.FeeBps))
+		i--
+		dAtA[i] = 0x8
 	}
 	return len(dAtA) - i, nil
 }
@@ -687,6 +956,54 @@ func (m *OutboundTransferRecord) Size() (n int) {
 		n += 1 + sovBridge(uint64(m.Height))
 	}
 	l = len(m.TxHash)
+	if l > 0 {
+		n += 1 + l + sovBridge(uint64(l))
+	}
+	l = len(m.GrossAmount)
+	if l > 0 {
+		n += 1 + l + sovBridge(uint64(l))
+	}
+	l = len(m.FeeAmount)
+	if l > 0 {
+		n += 1 + l + sovBridge(uint64(l))
+	}
+	return n
+}
+
+func (m *OutboundFeeEscrow) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	l = len(m.RequestId)
+	if l > 0 {
+		n += 1 + l + sovBridge(uint64(l))
+	}
+	l = len(m.Fee)
+	if l > 0 {
+		n += 1 + l + sovBridge(uint64(l))
+	}
+	if m.MaturesUnix != 0 {
+		n += 1 + sovBridge(uint64(m.MaturesUnix))
+	}
+	return n
+}
+
+func (m *FeeParams) Size() (n int) {
+	if m == nil {
+		return 0
+	}
+	var l int
+	_ = l
+	if m.FeeBps != 0 {
+		n += 1 + sovBridge(uint64(m.FeeBps))
+	}
+	l = len(m.MinOutboundFee)
+	if l > 0 {
+		n += 1 + l + sovBridge(uint64(l))
+	}
+	l = len(m.FeeCollector)
 	if l > 0 {
 		n += 1 + l + sovBridge(uint64(l))
 	}
@@ -1467,6 +1784,336 @@ func (m *OutboundTransferRecord) Unmarshal(dAtA []byte) error {
 				return io.ErrUnexpectedEOF
 			}
 			m.TxHash = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 9:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field GrossAmount", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthBridge
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.GrossAmount = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 10:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FeeAmount", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthBridge
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.FeeAmount = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		default:
+			iNdEx = preIndex
+			skippy, err := skipBridge(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *OutboundFeeEscrow) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowBridge
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: OutboundFeeEscrow: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: OutboundFeeEscrow: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field RequestId", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthBridge
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.RequestId = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field Fee", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthBridge
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.Fee = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 4:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MaturesUnix", wireType)
+			}
+			m.MaturesUnix = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.MaturesUnix |= int64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		default:
+			iNdEx = preIndex
+			skippy, err := skipBridge(dAtA[iNdEx:])
+			if err != nil {
+				return err
+			}
+			if (skippy < 0) || (iNdEx+skippy) < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if (iNdEx + skippy) > l {
+				return io.ErrUnexpectedEOF
+			}
+			iNdEx += skippy
+		}
+	}
+
+	if iNdEx > l {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+func (m *FeeParams) Unmarshal(dAtA []byte) error {
+	l := len(dAtA)
+	iNdEx := 0
+	for iNdEx < l {
+		preIndex := iNdEx
+		var wire uint64
+		for shift := uint(0); ; shift += 7 {
+			if shift >= 64 {
+				return ErrIntOverflowBridge
+			}
+			if iNdEx >= l {
+				return io.ErrUnexpectedEOF
+			}
+			b := dAtA[iNdEx]
+			iNdEx++
+			wire |= uint64(b&0x7F) << shift
+			if b < 0x80 {
+				break
+			}
+		}
+		fieldNum := int32(wire >> 3)
+		wireType := int(wire & 0x7)
+		if wireType == 4 {
+			return fmt.Errorf("proto: FeeParams: wiretype end group for non-group")
+		}
+		if fieldNum <= 0 {
+			return fmt.Errorf("proto: FeeParams: illegal tag %d (wire type %d)", fieldNum, wire)
+		}
+		switch fieldNum {
+		case 1:
+			if wireType != 0 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FeeBps", wireType)
+			}
+			m.FeeBps = 0
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				m.FeeBps |= uint32(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+		case 2:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field MinOutboundFee", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthBridge
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.MinOutboundFee = string(dAtA[iNdEx:postIndex])
+			iNdEx = postIndex
+		case 3:
+			if wireType != 2 {
+				return fmt.Errorf("proto: wrong wireType = %d for field FeeCollector", wireType)
+			}
+			var stringLen uint64
+			for shift := uint(0); ; shift += 7 {
+				if shift >= 64 {
+					return ErrIntOverflowBridge
+				}
+				if iNdEx >= l {
+					return io.ErrUnexpectedEOF
+				}
+				b := dAtA[iNdEx]
+				iNdEx++
+				stringLen |= uint64(b&0x7F) << shift
+				if b < 0x80 {
+					break
+				}
+			}
+			intStringLen := int(stringLen)
+			if intStringLen < 0 {
+				return ErrInvalidLengthBridge
+			}
+			postIndex := iNdEx + intStringLen
+			if postIndex < 0 {
+				return ErrInvalidLengthBridge
+			}
+			if postIndex > l {
+				return io.ErrUnexpectedEOF
+			}
+			m.FeeCollector = string(dAtA[iNdEx:postIndex])
 			iNdEx = postIndex
 		default:
 			iNdEx = preIndex

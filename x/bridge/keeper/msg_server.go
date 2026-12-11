@@ -185,7 +185,8 @@ func (s msgServer) SubmitAttestation(goCtx context.Context, req *types.MsgSubmit
 	if err != nil {
 		return nil, err
 	}
-	if err := s.keeper.SettleInbound(ctx, config, attestation); err != nil {
+	quote, err := s.keeper.settleInbound(ctx, config, attestation)
+	if err != nil {
 		return nil, err
 	}
 	ctx.EventManager().EmitEvent(sdk.NewEvent(
@@ -196,6 +197,8 @@ func (s msgServer) SubmitAttestation(goCtx context.Context, req *types.MsgSubmit
 		sdk.NewAttribute("route_id", config.RouteID),
 		sdk.NewAttribute("destination", attestation.Destination),
 		sdk.NewAttribute("amount", attestation.Amount),
+		sdk.NewAttribute("fee", quote.Fee.String()),
+		sdk.NewAttribute("recipient_amount", quote.Net.String()),
 	))
 	return &types.MsgSubmitAttestationResponse{AttestationId: hex.EncodeToString(id[:])}, nil
 }
@@ -225,18 +228,19 @@ func (s msgServer) InitiateOutboundTransfer(goCtx context.Context, req *types.Ms
 	// The event carries the values the keeper burned and hashed into the
 	// request ID, never the raw request strings: the relayer skips an event
 	// whose amount or destination is not canonical (xitcoin_outbound_event_skipped
-	// alert), so a raw value would leave the burned XTC unreleased.
-	amount, err := types.ParseAmount(req.Amount)
-	if err != nil {
-		return nil, err
-	}
-	destination, err := types.ValidateCronosDestination(req.Destination)
-	if err != nil {
-		return nil, err
-	}
+	// alert), so a raw value would leave the burned XTC unreleased. amount
+	// is the net amount the Cronos vault must release; gross_amount is what
+	// the sender paid and fee the commission.
 	id, nonce, err := s.keeper.InitiateOutboundTransfer(ctx, config, sender, req.Destination, req.Amount)
 	if err != nil {
 		return nil, err
+	}
+	record, found, err := s.keeper.GetOutboundTransfer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errorsmod.Wrap(types.ErrSettlementUnavailable, "outbound transfer record missing")
 	}
 	requestID := hex.EncodeToString(id[:])
 	ctx.EventManager().EmitEvent(sdk.NewEvent(
@@ -244,9 +248,58 @@ func (s msgServer) InitiateOutboundTransfer(goCtx context.Context, req *types.Ms
 		sdk.NewAttribute("request_id", requestID),
 		sdk.NewAttribute("route_id", config.RouteID),
 		sdk.NewAttribute("sender", sender.String()),
-		sdk.NewAttribute("destination", destination.Hex()),
-		sdk.NewAttribute("amount", amount.String()),
+		sdk.NewAttribute("destination", record.Destination),
+		sdk.NewAttribute("amount", record.Amount),
+		sdk.NewAttribute("gross_amount", record.GrossAmount),
+		sdk.NewAttribute("fee", record.FeeAmount),
 		sdk.NewAttribute("nonce", fmt.Sprintf("%d", nonce)),
 	))
 	return &types.MsgInitiateOutboundTransferResponse{RequestId: requestID, Nonce: nonce}, nil
+}
+
+// UpdateFeeParams replaces the commission parameters; only the bridge
+// authority can sign it. Transfers already processed keep the commission
+// they paid: it was fixed in their own transaction.
+func (s msgServer) UpdateFeeParams(goCtx context.Context, req *types.MsgUpdateFeeParams) (*types.MsgUpdateFeeParamsResponse, error) {
+	if req == nil {
+		return nil, errorsmod.Wrap(types.ErrEmptyRequest, "commission parameters")
+	}
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	if err := sdk.ValidateAuthority(ctx, s.keeper.authority, req.Authority); err != nil {
+		return nil, err
+	}
+	if err := req.ValidateBasic(); err != nil {
+		return nil, err
+	}
+	params, err := req.FeeParams()
+	if err != nil {
+		return nil, err
+	}
+	if err := s.keeper.SetFeeParams(ctx, params); err != nil {
+		return nil, err
+	}
+	ctx.EventManager().EmitEvent(sdk.NewEvent("bridge_fee_params_updated",
+		sdk.NewAttribute("fee_bps", fmt.Sprintf("%d", params.FeeBps)),
+		sdk.NewAttribute("min_outbound_fee", params.MinOutboundFee),
+		sdk.NewAttribute("fee_collector", params.FeeCollector),
+	))
+	return &types.MsgUpdateFeeParamsResponse{}, nil
+}
+
+// CollectOutboundFees pays up to 100 matured outbound commissions to the
+// current fee collector. Anyone can submit it (the relayer or an operations
+// timer does); it moves nothing else. Bridge transfers never pay them, so
+// users never pay gas for it.
+func (s msgServer) CollectOutboundFees(goCtx context.Context, req *types.MsgCollectOutboundFees) (*types.MsgCollectOutboundFeesResponse, error) {
+	if req == nil {
+		return nil, errorsmod.Wrap(types.ErrEmptyRequest, "fee collection")
+	}
+	if err := req.ValidateBasic(); err != nil {
+		return nil, err
+	}
+	count, total, err := s.keeper.ReleaseMaturedOutboundFees(sdk.UnwrapSDKContext(goCtx), maxFeeReleasesPerCollect)
+	if err != nil {
+		return nil, err
+	}
+	return &types.MsgCollectOutboundFeesResponse{Count: uint32(count), Amount: total.String()}, nil //nolint:gosec // count <= 100
 }

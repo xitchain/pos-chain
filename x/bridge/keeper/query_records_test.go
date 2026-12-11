@@ -346,7 +346,7 @@ func TestOutboundTransferQueryReturnsTheBurn(t *testing.T) {
 		want := types.OutboundTransferRecord{
 			RequestId: "0x" + response.RequestId, RouteId: liveRouteID, Sender: sdk.AccAddress(make([]byte, 20)).String(),
 			Destination: common.HexToAddress("0x00000000000000000000000000000000000000c5").Hex(), Amount: "25", Nonce: 1,
-			Height: queryHeight + 1, TxHash: txHashOf(outboundTx),
+			Height: queryHeight + 1, TxHash: txHashOf(outboundTx), GrossAmount: "25", FeeAmount: "0",
 		}
 		if !reflect.DeepEqual(*transfer.Transfer, want) || transfer.Height != queryHeight {
 			t.Fatalf("transfer\n got %+v\nwant %+v", *transfer.Transfer, want)

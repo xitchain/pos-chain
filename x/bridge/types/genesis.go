@@ -82,6 +82,14 @@ type GenesisState struct {
 	// outbound destinations. Both are optional.
 	CronosVault string `json:"cronos_vault,omitempty"`
 	CronosAsset string `json:"cronos_asset,omitempty"`
+
+	// FeeParams are the bridge commission parameters; absent means no
+	// commission. They do not require a route.
+	FeeParams *FeeParams `json:"fee_params,omitempty"`
+
+	// OutboundFeeEscrows are the outbound commissions held by the bridge
+	// module account, paid to their collectors once matured.
+	OutboundFeeEscrows []OutboundFeeEscrow `json:"outbound_fee_escrows,omitempty"`
 }
 
 // CronosEndpoints returns the genesis Cronos endpoints.
@@ -101,6 +109,21 @@ type DailyUsage struct {
 func DefaultGenesisState() GenesisState { return GenesisState{} }
 
 func (g GenesisState) Validate() error {
+	if g.FeeParams != nil {
+		if err := g.FeeParams.Validate(); err != nil {
+			return err
+		}
+	}
+	seenEscrows := make(map[string]bool, len(g.OutboundFeeEscrows))
+	for _, escrow := range g.OutboundFeeEscrows {
+		if err := escrow.Validate(); err != nil {
+			return err
+		}
+		if seenEscrows[escrow.RequestId] {
+			return errors.New("duplicate outbound fee escrow")
+		}
+		seenEscrows[escrow.RequestId] = true
+	}
 	if g.RouteConfig == nil {
 		if g.Paused || g.OutstandingAmount != "" || g.OutboundNonce != 0 || g.ControlNonce != 0 || len(g.ProcessedSourceDeposits) != 0 ||
 			g.SignerSetVersion != 0 || g.DailyUsage != nil || g.OutboundDailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 ||

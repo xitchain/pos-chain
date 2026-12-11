@@ -5,11 +5,26 @@ import (
 	"encoding/hex"
 	"encoding/json"
 
-	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
+
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
+	if state.FeeParams != nil {
+		if err := k.SetFeeParams(ctx, *state.FeeParams); err != nil {
+			panic(err)
+		}
+	}
+	for _, escrow := range state.OutboundFeeEscrows {
+		if err := k.setOutboundFeeEscrow(ctx, escrow); err != nil {
+			panic(err)
+		}
+	}
+	// The bank genesis is imported first (genesis module order).
+	if err := k.validateHeldFees(ctx); err != nil {
+		panic(err)
+	}
 	if state.RouteConfig != nil {
 		config := *state.RouteConfig
 		if config.SourceChainID == "" {
@@ -118,17 +133,34 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 	if err != nil {
 		panic(err)
 	}
+	var fees *types.FeeParams
+	if k.HasFeeParams(ctx) {
+		params, err := k.GetFeeParams(ctx)
+		if err != nil {
+			panic(err)
+		}
+		fees = &params
+	}
+	escrows, err := k.OutboundFeeEscrows(ctx)
+	if err != nil {
+		panic(err)
+	}
 	if !found {
-		return types.DefaultGenesisState()
+		genesis := types.DefaultGenesisState()
+		genesis.FeeParams = fees
+		genesis.OutboundFeeEscrows = escrows
+		return genesis
 	}
 	state, err := k.GetRouteState(ctx)
 	if err != nil {
 		panic(err)
 	}
 	genesis := types.GenesisState{
-		RouteConfig:       &config,
-		Paused:            state.Paused,
-		OutstandingAmount: k.OutstandingAmount(ctx).String(),
+		FeeParams:          fees,
+		OutboundFeeEscrows: escrows,
+		RouteConfig:        &config,
+		Paused:             state.Paused,
+		OutstandingAmount:  k.OutstandingAmount(ctx).String(),
 	}
 	value := ctx.KVStore(k.storeKey).Get(types.KeyOutboundNonce)
 	if len(value) == 8 {

@@ -26,13 +26,13 @@ Components: the `x/bridge` module on Xitcoin (this repository), `CronosBridgeVau
 2. The relayer waits for the configured confirmation depth and builds an approval request for that deposit.
 3. Each signer service independently re-checks the finalized deposit and signs the attestation digest (two of three signatures are needed).
 4. Anyone submits `MsgSubmitAttestation` with the attestation fields and two signatures.
-5. The module checks, in order: route configured, route ID, route enabled and not paused, deadline against block time, source chain ID equals the route's `source_chain_id`, two distinct configured signers over the network-specific digest, source deposit not processed before, per-transfer and inbound daily limits, recipient is not a blocked module account, outstanding limit and XTC maximum supply. It then records the replay key, mints native XTC to the recipient and increases `outstanding_amount`. Any failure reverts the whole transaction.
+5. The module checks, in order: route configured, route ID, route enabled and not paused, deadline against block time, source chain ID equals the route's `source_chain_id`, two distinct configured signers over the network-specific digest, source deposit not processed before, per-transfer and inbound daily limits, recipient is not a blocked module account, outstanding limit and XTC maximum supply. It then records the replay key, mints the attested amount, sends the [commission](#commission) to the fee collector and the rest to the recipient, and increases `outstanding_amount` by the attested amount. Any failure reverts the whole transaction.
 
 ### Xitcoin to Cronos
 
 1. A holder submits `MsgInitiateOutboundTransfer(route_id, destination, amount)`.
-2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them) and other than the route's Cronos endpoints (the vault itself and the Cronos XTC token contract, see [Cronos endpoints](#cronos-endpoints)), per-transfer and outbound daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
-3. Signers verify the finalized burn and sign the vault's EIP-712 `Release` for `sourceBurnId = request_id`.
+2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them) and other than the route's Cronos endpoints (the vault itself and the Cronos XTC token contract, see [Cronos endpoints](#cronos-endpoints)), computes the [commission](#commission) and the net amount (`amount - fee`, refused with code 40 when not positive), checks per-transfer and outbound daily limits against the net amount, and `net <= outstanding_amount`. It then moves the whole amount from the sender to the module, burns the net amount, holds the commission in the module account (see [Commission](#commission)), decreases `outstanding_amount` by the net amount and emits `bridge_outbound_burned` with a `request_id` and the net `amount`.
+3. Signers verify the finalized burn and sign the vault's EIP-712 `Release` for `sourceBurnId = request_id` and the net `amount`.
 4. Anyone submits the release to the vault, which enforces its own replay protection and limits.
 
 ## Signed messages
@@ -71,6 +71,32 @@ There is no close-route action. Disabling the route is an `update_route_config` 
 
 The signer set has no timelock or separate key for raising limits; options are proposed, not implemented, in the `contracts` repository (`docs/GOVERNANCE_PROPOSAL.md`).
 
+## Commission
+
+Every transfer pays a commission, charged to the client in the transaction that mints or burns and sent to the fee collector; the bridge operator never pays it. The outbound minimum covers the CRO gas of the release on Cronos. The Cronos vault does not change: it locks and releases exactly the amounts below.
+
+| Direction | Commission | Recipient receives |
+| --- | --- | --- |
+| Cronos to Xitcoin | `floor(amount * fee_bps / 10000)`, no minimum | `amount - fee` minted to the recipient; `fee` minted to the collector |
+| Xitcoin to Cronos | `max(min_outbound_fee, floor(amount * fee_bps / 10000))` | `amount - fee` burned and released by the vault; `fee` held by the bridge module for 7 days, then paid to the current collector by `MsgCollectOutboundFees` (never burned) |
+
+`amount` is what the vault locked (inbound) or what the sender pays (outbound). An outbound `amount` that does not exceed the commission is refused with code 40 and changes nothing; the error gives the minimum (`min_outbound_fee + 1`, since `fee_bps` is at most 1 %). Inbound, the net amount is always positive.
+
+The parameters (`types.FeeParams`, bridge store key `0x0f`, genesis `fee_params`) are:
+
+- `fee_bps`: basis points of the amount, at most `100` (1 %). Default `10` (0.10 %).
+- `min_outbound_fee`: atomic units, at most 100 XTC. Default 1 XTC (`1000000000000000000`).
+- `fee_collector`: a bech32 account (`MsgUpdateFeeParams` also accepts `0x` hex and stores bech32), required whenever a commission can be charged, never the bridge module or another module or blocked account.
+
+The commission is earned only when the transfer completes; a client never loses it on a transfer that does not happen:
+
+- Inbound, it is taken only by the mint, with the parameters in force when the attestation is settled on Xitcoin (not when the deposit was made on Cronos): a change between deposit and settlement applies, within the 1 % `fee_bps` cap. A deposit the chain refuses (above a limit, an invalid recipient) mints nothing and pays nothing; the operators' manual Cronos refund (`refundBurnId(depositId)`, `bridge-relayer` `docs/OPERATIONS.md`) returns the full deposit, and the relayer's refund check requires exactly the deposit amount.
+- Outbound, the chain does not learn when the vault releases a burn, and **Xitcoin has no outbound refund path**: an expired release approval is re-issued and the release retried until it succeeds. The commission is therefore held, per transfer, in the bridge module account (`OutboundFeeEscrow`, store key `0x10 || matures_unix || request_id`, genesis `outbound_fee_escrows`) for `types.OutboundFeeHoldSeconds` (7 days) after the burn. While held, the full amount the client paid (burned net plus held commission) can still be returned in full by a chain upgrade.
+
+Matured commissions are paid only by `MsgCollectOutboundFees`, which anyone can submit (our relayer or an operations timer does, for example daily): at most 100 per message, examining at most 200 held entries. Bridge transfers never pay them, so users never pay gas for them. Each is paid to the fee collector in force at payout time, so replacing a compromised collector with `MsgUpdateFeeParams` redirects everything still held; with no collector set nothing is paid and the commissions stay held. Events: `bridge_outbound_fee_collected` (`request_id`, `fee`, `fee_collector`). A payout that fails does not stop the others: the entry is kept, deferred by one day and reported with `bridge_outbound_fee_payout_failed` (`request_id`, `fee`, `retry_unix`, `error`). A genesis import refuses held commissions that the bridge module account does not fully hold.
+
+Only the bridge authority (governance) changes them, with `MsgUpdateFeeParams` (code 41 for invalid parameters, `sdk`/4 for another signer); it emits `bridge_fee_params_updated`. The commission is fixed in the transaction that processes the transfer: an outbound record carries its `gross_amount` and `fee_amount`, the request ID binds the net amount, and a later parameter change never alters a transfer in flight. A chain without stored parameters charges nothing, exactly as before. `Quote` returns what a transfer would pay under the current parameters and the room left today: `max_transfer_amount`, `daily_remaining_amount` (the route's daily limit minus today's usage in that direction, UTC day), and `max_amount_today`, the largest amount in the client's terms (locked inbound, paid outbound) that the per-transfer, daily and outstanding limits (and the maximum supply inbound) accept now, so a page can say "today, at most X" before signing. Outbound, a larger burn is refused with nothing lost; inbound, a larger deposit is not minted until it fits (the relayer waits for the next UTC day).
+
 ## Limits
 
 On Xitcoin (`RouteConfig`, all amounts in `axtc`):
@@ -89,10 +115,13 @@ On Cronos, `CronosBridgeVault` limits releases (per release and per day) and, in
 ## Accounting
 
 ```text
-outstanding_amount = genesis outstanding_amount + bridge mints - bridge burns
+outstanding_amount = genesis outstanding_amount + attested inbound amounts
+                     - net outbound amounts
 vault balance      = outstanding_amount + deposits not yet minted
                      + burns not yet released + direct transfers to the vault
 ```
+
+The commissions do not change this. An inbound commission is minted out of the locked amount, so the vault backs it; an outbound commission is not burned and not released, so it stays locked in the vault and stays XTC on Xitcoin. The XTC the vault locks for the bridge is therefore always the bridged supply on Xitcoin, the fee collector's balance and the held commissions included. `keeper.FuzzBridgeOperationSequence` checks after every step that `outstanding_amount` equals the inbound amounts minus the net outbound amounts, that the supply moves by exactly the same amount, that the module account holds exactly the held commissions, and that the collector plus the held commissions equal every commission charged.
 
 Genesis XTC is backed by the Cronos bootstrap reserve that `CronosBootstrapEscrow` moves into the vault on activation. The mainnet genesis must therefore set `bridge.outstanding_amount` exactly to the bootstrap amount; with `0`, genesis holders could never bridge out because every outbound burn is capped by `outstanding_amount`. `scripts/verify-xitcoin-mainnet-genesis.py` enforces this, together with a paused, disabled route whose `source_chain_id` is `25`, `max_outstanding_amount >= bootstrap`, no pre-processed deposits, transfer records or daily usage, signer set version 1, zero nonces, and the Cronos endpoints `cronos_asset` (the Cronos XTC contract) and `cronos_vault` (the mainnet vault).
 
@@ -115,7 +144,9 @@ Typed gRPC queries (`proto/cosmos/evm/bridge/v1/query.proto`), each with a gRPC-
 | `OutboundDailyUsage` | `/xitcoin/bridge/v1/outbound_daily_usage` | `outbound-daily-usage` | outbound (burn) usage of the daily limit, same response fields as `DailyUsage` |
 | `Attestation` | `/xitcoin/bridge/v1/attestations/{attestation_id}` | `attestation ATTESTATION_ID` | `status` and, when processed, the record described below |
 | `SourceDeposit` | `/xitcoin/bridge/v1/source_deposits/{source_chain_id}/{source_ref}` | `source-deposit SOURCE_CHAIN_ID SOURCE_REF` | the `Attestation` answer for the replay key of a Cronos `depositId` |
-| `OutboundTransfer` | `/xitcoin/bridge/v1/outbound_transfers/{request_id}` | `outbound-transfer REQUEST_ID` | the burn: sender, EIP-55 destination, amount, nonce, `height`, `tx_hash`; 404 if none is recorded (see below: a 404 does not prove that nothing was burned) |
+| `OutboundTransfer` | `/xitcoin/bridge/v1/outbound_transfers/{request_id}` | `outbound-transfer REQUEST_ID` | the burn: sender, EIP-55 destination, net `amount` (burned and released), nonce, `height`, `tx_hash`, `gross_amount` and `fee_amount` (empty for a burn recorded before commissions); 404 if none is recorded (see below: a 404 does not prove that nothing was burned) |
+| `FeeParams` | `/xitcoin/bridge/v1/fee_params` | `fee-params` | `fee_bps`, `min_outbound_fee`, `fee_collector` (zero values when none are stored) |
+| `Quote` | `/xitcoin/bridge/v1/quote/{direction}/{amount}` | `quote DIRECTION AMOUNT` | for `cronos_to_xitcoin` or `xitcoin_to_cronos` and an amount: `fee`, `net_amount` (`"0"` when the transfer would be refused), `minimum_amount`, the parameters used, `fee_hold_seconds`, and today's room: `max_transfer_amount`, `daily_remaining_amount`, `max_amount_today` (empty without a route) |
 | `AttestationStatus` | `/cosmos/evm/bridge/v1/attestations/{attestation_id}` | `attestation-status ATTESTATION_ID` | unchanged two-field response (`attestation_id`, `processed`) for clients pinned to it |
 
 IDs are accepted as 32 hexadecimal bytes with or without `0x`, in any case, and returned as `0x`-prefixed lowercase. A malformed ID or chain ID is HTTP 400, an unknown route or request ID 404, an unknown path 501 (`"Not Implemented"`).
@@ -239,7 +270,9 @@ IDs are accepted as 32 hexadecimal bytes with or without `0x`, in any case, and 
     "amount": "100000000000000000000",
     "nonce": "1",
     "height": "1290433",
-    "tx_hash": "B4D32FCAF1C74A971647A319AFEAE0E8B8B1F5F048004CEC742A801A1338A5BE"
+    "tx_hash": "B4D32FCAF1C74A971647A319AFEAE0E8B8B1F5F048004CEC742A801A1338A5BE",
+    "gross_amount": "101000000000000000000",
+    "fee_amount": "1000000000000000000"
   },
   "height": "1290450"
 }
@@ -319,6 +352,8 @@ store value). An invalid account address is the SDK's
 | 37 | `ErrGuardianPauseRouteMismatch` | guardian pause for another route | fix the request |
 | 38 | `ErrGuardianPauseExpired` | guardian pause past its expiry | re-sign |
 | 39 | `ErrSignerSetVersionExhausted` | signer set version cannot be increased | report |
+| 40 | `ErrAmountBelowFee` | outbound amount does not exceed the commission; the log gives the commission and the minimum amount | raise the amount (see `Quote`) |
+| 41 | `ErrInvalidFeeParams` | commission parameters above a cap, without a collector, or with a malformed, module or blocked collector | fix the update |
 
 ## Attack simulations
 
@@ -339,7 +374,7 @@ The two addresses (`types.CronosEndpoints`) are stored at bridge store key `0x0e
 
 ## Upgrade notes (xitcoin-bridge-hardening-v3, state-breaking)
 
-Separate daily buckets per direction, refused Cronos endpoints, bounded and replay-safe guardian pauses, and a guardian pause that no longer depends on the full configuration validation. No signed format changes. x/bridge consensus version 1 to 2; see [the migration note](migrations/xitcoin-bridge-hardening-v3.md) for the store migration, the testnet endpoints and the client changes.
+Separate daily buckets per direction, refused Cronos endpoints, bounded and replay-safe guardian pauses, a guardian pause that no longer depends on the full configuration validation, and the [commission](#commission) (default 0.10 %, at least 1 XTC outbound). No signed format changes: outbound, the request ID and the release carry the net amount. x/bridge consensus version 1 to 2; see [the migration note](migrations/xitcoin-bridge-hardening-v3.md) for the store migration, the testnet endpoints and the client changes.
 
 ## Upgrade notes (v1 to v2, state-breaking)
 

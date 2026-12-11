@@ -29,6 +29,10 @@ ICS20_PRECOMPILE = "0x0000000000000000000000000000000000000802"
 ICS02_PRECOMPILE = "0x0000000000000000000000000000000000000807"
 # x/staking key_rotation_fee (evmd.KeyRotationFeeXTC).
 KEY_ROTATION_FEE_ATOMIC = 100 * 10**18
+# Bridge commission (x/bridge/types/fees.go): 0.10 %, at least 1 XTC outbound,
+# paid by the client to the fee collector.
+BRIDGE_FEE_BPS = 10
+BRIDGE_MIN_OUTBOUND_FEE_ATOMIC = 1 * ATOMIC_PER_XTC
 EXPECTED_MONIKERS = {
     "Xitcoin Atlas",
     "Xitcoin Borealis",
@@ -236,6 +240,21 @@ def validate_bridge(bridge, expected_bootstrap):
         fail("bridge must not start with processed guardian pauses")
     if bridge.get("signer_set_version", 1) != 1:
         fail("bridge signer set version must start at 1")
+    # Every transfer pays the commission from the first block. The chain
+    # refuses a module or blocked collector when it imports the genesis.
+    fees = bridge.get("fee_params")
+    if not isinstance(fees, dict) or set(fees) - {"fee_bps", "min_outbound_fee", "fee_collector"}:
+        fail("bridge.fee_params is required (fee_bps, min_outbound_fee, fee_collector)")
+    if fees.get("fee_bps") != BRIDGE_FEE_BPS:
+        fail("bridge.fee_params.fee_bps must be 10 (0.10 %)")
+    if fees.get("min_outbound_fee") != str(BRIDGE_MIN_OUTBOUND_FEE_ATOMIC):
+        fail("bridge.fee_params.min_outbound_fee must be 1 XTC in axtc")
+    if bridge.get("outbound_fee_escrows"):
+        fail("bridge must not start with held outbound commissions (outbound_fee_escrows)")
+    collector = fees.get("fee_collector")
+    if (not isinstance(collector, str) or not re.fullmatch(r"xtc1[02-9ac-hj-np-z]{38}", collector)
+            or collector == TESTNET_ADMINISTRATIVE_MULTISIG):
+        fail("bridge.fee_params.fee_collector must be a mainnet xtc1 account")
 
 
 def validate(candidate, testnet, expected_bootstrap):

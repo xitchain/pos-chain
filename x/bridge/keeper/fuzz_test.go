@@ -73,9 +73,18 @@ type bridgeHarness struct {
 	guardian *ecdsa.PrivateKey
 	users    []sdk.AccAddress // funded users; the last entry is the blocked bridge module account
 	initial  sdkmath.Int
+	// collector receives the commissions; it is never a user.
+	collector sdk.AccAddress
+	authority string
 
 	// Model, maintained from the operations that succeeded.
+	// minted is the gross inbound amount (what the Cronos vault locked) and
+	// burned the net outbound amount (what it releases): the vault holds
+	// minted - burned. fees is what the collector received.
 	minted, burned *big.Int
+	fees           *big.Int
+	feeBps         int64
+	minOutboundFee *big.Int
 	mints          map[[32]byte]int
 	dailyUsage     map[int64]*big.Int // inbound mints per UTC day
 	outboundUsage  map[int64]*big.Int // outbound burns per UTC day
@@ -127,7 +136,7 @@ func newBridgeHarness(tb testing.TB) *bridgeHarness {
 	h := &bridgeHarness{
 		t: tb, ctx: ctx, bank: bank,
 		outsider: deterministicKey(tb, "outsider"), guardian: deterministicKey(tb, "guardian"),
-		minted: new(big.Int), burned: new(big.Int), mints: map[[32]byte]int{}, dailyUsage: map[int64]*big.Int{}, outboundUsage: map[int64]*big.Int{},
+		minted: new(big.Int), burned: new(big.Int), fees: new(big.Int), minOutboundFee: new(big.Int), mints: map[[32]byte]int{}, dailyUsage: map[int64]*big.Int{}, outboundUsage: map[int64]*big.Int{},
 	}
 	for i := 0; i < 3; i++ {
 		h.signers = append(h.signers, deterministicKey(tb, fmt.Sprintf("signer-%d", i)))
@@ -163,7 +172,103 @@ func newBridgeHarness(tb testing.TB) *bridgeHarness {
 	}
 	h.keeper = k
 	h.server = NewMsgServer(k)
+	h.authority = authority
+	h.collector = sdk.AccAddress(crypto.PubkeyToAddress(deterministicKey(tb, "fee-collector").PublicKey).Bytes())
 	return h
+}
+
+func mustEscrows(h *bridgeHarness) []types.OutboundFeeEscrow {
+	escrows, err := h.keeper.OutboundFeeEscrows(h.ctx)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return escrows
+}
+
+// inboundFee and outboundFee are the commission rules, written
+// independently of types.FeeParams.
+func (h *bridgeHarness) inboundFee(amount *big.Int) *big.Int {
+	fee := new(big.Int).Mul(amount, big.NewInt(h.feeBps))
+	return fee.Quo(fee, big.NewInt(10000))
+}
+
+func (h *bridgeHarness) outboundFee(amount *big.Int) *big.Int {
+	fee := h.inboundFee(amount)
+	if fee.Cmp(h.minOutboundFee) < 0 {
+		return new(big.Int).Set(h.minOutboundFee)
+	}
+	return fee
+}
+
+// setFees changes the commission parameters through MsgUpdateFeeParams.
+func (h *bridgeHarness) setFees(step int, variant byte) {
+	before := h.snapshot()
+	if variant&0x40 != 0 {
+		// Anyone pays the matured held commissions; nothing else moves.
+		collected := h.balance(h.collector)
+		escrowed, _ := h.keeper.EscrowedOutboundFees(h.ctx)
+		var response *types.MsgCollectOutboundFeesResponse
+		err := h.deliver("collect", func(ctx sdk.Context) (err error) {
+			response, err = h.server.CollectOutboundFees(ctx, &types.MsgCollectOutboundFees{Submitter: h.users[2].String()})
+			return err
+		})
+		if err != nil {
+			h.t.Fatalf("step %d: fee collection failed: %v", step, err)
+		}
+		left, _ := h.keeper.EscrowedOutboundFees(h.ctx)
+		if got := new(big.Int).Sub(h.balance(h.collector), collected); got.Cmp(bigOf(response.Amount)) != 0 || !escrowed.Sub(left).Equal(sdkmath.NewIntFromBigInt(got)) {
+			h.t.Fatalf("step %d: collection paid %s, response %+v", step, got, response)
+		}
+		params, _ := h.keeper.GetFeeParams(h.ctx)
+		for _, escrow := range mustEscrows(h) {
+			// Without a collector nothing is paid; with one, every matured
+			// commission is (the module always holds them in this model).
+			if params.FeeCollector != "" && escrow.MaturesUnix <= h.now() && response.Count < 100 {
+				h.t.Fatalf("step %d: matured commission %+v left held", step, escrow)
+			}
+		}
+		return
+	}
+	options := []struct {
+		bps       uint32
+		minimum   string
+		collector string
+		valid     bool
+	}{
+		{0, "0", "", true},
+		{10, "0", h.collector.String(), true},
+		{100, "3", h.collector.String(), true},
+		{0, "5", h.collector.String(), true},
+		{50, "1", h.collector.String(), true},
+		{101, "0", h.collector.String(), false},                                 // above the 1 % cap
+		{10, "0", "", false},                                                    // a commission without a collector
+		{10, "0", authtypes.NewModuleAddress(types.ModuleName).String(), false}, // the bridge module account
+		{10, "0", h.users[0].String(), true},
+	}
+	option := options[int(variant)%len(options)]
+	authority := h.authority
+	if variant&0x80 != 0 {
+		authority = h.users[1].String()
+	}
+	msg := &types.MsgUpdateFeeParams{Authority: authority, FeeBps: option.bps, MinOutboundFee: option.minimum, FeeCollector: option.collector}
+	want := option.valid && authority == h.authority
+	err := h.deliver("fees", func(ctx sdk.Context) error { _, err := h.server.UpdateFeeParams(ctx, msg); return err })
+	if (err == nil) != want {
+		h.t.Fatalf("step %d: fee params %+v accepted=%v, model %v (err %v)", step, msg, err == nil, want, err)
+	}
+	if err != nil {
+		h.requireUnchanged("fees", before)
+		return
+	}
+	// The collector option on a user only checks that the parameters are
+	// accepted; keep the model collector so the fee accounting stays exact.
+	if option.collector == h.users[0].String() {
+		if err := h.keeper.SetFeeParams(h.ctx, types.FeeParams{FeeBps: option.bps, MinOutboundFee: option.minimum, FeeCollector: h.collector.String()}); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	h.feeBps = int64(option.bps)
+	h.minOutboundFee = bigOf(option.minimum)
 }
 
 func (h *bridgeHarness) now() int64 { return h.ctx.BlockTime().Unix() }
@@ -284,6 +389,7 @@ func (h *bridgeHarness) twoSigners(choice byte) []*ecdsa.PrivateKey {
 // snapshot is everything an operation may change.
 type snapshot struct {
 	supply, outstanding, usage, outUsage *big.Int
+	collector                            *big.Int
 	paused, enabled                      bool
 	controlNonce                         uint64
 	config                               types.RouteConfig
@@ -293,8 +399,8 @@ func (h *bridgeHarness) snapshot() snapshot {
 	config := h.config()
 	return snapshot{
 		supply: h.supply(), outstanding: h.keeper.OutstandingAmount(h.ctx).BigInt(), usage: h.keeper.DailyUsage(h.ctx, config.RouteID),
-		outUsage: h.keeper.OutboundDailyUsage(h.ctx, config.RouteID),
-		paused:   h.paused(), enabled: config.Enabled, controlNonce: h.keeper.ControlNonce(h.ctx), config: config,
+		outUsage: h.keeper.OutboundDailyUsage(h.ctx, config.RouteID), collector: h.balance(h.collector),
+		paused: h.paused(), enabled: config.Enabled, controlNonce: h.keeper.ControlNonce(h.ctx), config: config,
 	}
 }
 
@@ -322,8 +428,24 @@ func (h *bridgeHarness) checkInvariants(step int, name string, before snapshot) 
 	if want := new(big.Int).Add(h.initial.BigInt(), netBridged); after.supply.Cmp(want) != 0 {
 		fail("supply %s != initial %s + mints - burns %s", after.supply, h.initial, netBridged)
 	}
-	if h.balance(h.users[len(h.users)-1]).Sign() != 0 {
-		fail("the bridge module account holds XTC")
+	// The collector holds exactly the commissions. They are never burned:
+	// the supply above is initial + (vault locked), so a commission neither
+	// creates XTC the vault does not back nor destroys XTC it still holds.
+	// Outbound commissions are held by the module until they mature, so
+	// the module account holds exactly the held commissions and, with the
+	// collector, every commission charged.
+	escrowed, err := h.keeper.EscrowedOutboundFees(h.ctx)
+	if err != nil {
+		fail("held commissions unreadable: %v", err)
+	}
+	if module := h.balance(h.users[len(h.users)-1]); module.Cmp(escrowed.BigInt()) != 0 {
+		fail("the bridge module account holds %s, held commissions %s", module, escrowed)
+	}
+	if paid := new(big.Int).Add(h.balance(h.collector), escrowed.BigInt()); paid.Cmp(h.fees) != 0 {
+		fail("fee collector %s + held %s != commissions charged %s", h.balance(h.collector), escrowed, h.fees)
+	}
+	if h.balance(h.collector).Cmp(before.collector) < 0 {
+		fail("the fee collector lost XTC")
 	}
 	if after.outstanding.Cmp(bigOf(after.config.MaxOutstandingAmount)) > 0 {
 		fail("outstanding %s exceeds the cap %s", after.outstanding, after.config.MaxOutstandingAmount)
@@ -435,8 +557,9 @@ func (h *bridgeHarness) inbound(step int, deposit, amountByte, choice byte) {
 		h.requireUnchanged("inbound", before)
 		return
 	}
-	if got := new(big.Int).Sub(h.balance(destination), received); got.Cmp(value) != 0 {
-		h.t.Fatalf("step %d: recipient received %s for an attestation of %s", step, got, amount)
+	fee := h.inboundFee(value)
+	if got := new(big.Int).Sub(h.balance(destination), received); got.Cmp(new(big.Int).Sub(value, fee)) != 0 {
+		h.t.Fatalf("step %d: recipient received %s for an attestation of %s (fee %s)", step, got, amount, fee)
 	}
 	// The Attestation query's record binds the replay key to what was minted.
 	record, found, err := h.keeper.GetAttestationRecord(h.ctx, key)
@@ -445,6 +568,7 @@ func (h *bridgeHarness) inbound(step int, deposit, amountByte, choice byte) {
 		h.t.Fatalf("step %d: minted deposit %d has no matching record: %+v (found %v, err %v)", step, deposit%6, record, found, err)
 	}
 	h.minted.Add(h.minted, value)
+	h.fees.Add(h.fees, fee)
 	h.mints[key]++
 	h.recordTransfer(value, false)
 }
@@ -553,10 +677,15 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 	destination := []string{"0x00000000000000000000000000000000000000C5", "0x00000000000000000000000000000000000000c5", " 0x00000000000000000000000000000000000000C5"}[int(variant>>4)%3]
 	msg := &types.MsgInitiateOutboundTransfer{Sender: user.String(), RouteId: before.config.RouteID, Destination: destination, Amount: amount}
 	want := false
-	value, ok := oracleAmount(amount)
+	gross, ok := oracleAmount(amount)
+	var value, fee *big.Int
 	if canonical && ok {
-		want = before.enabled && !before.paused && h.fitsLimits(before, value, true) &&
-			value.Cmp(before.outstanding) <= 0 && value.Cmp(h.balance(user)) <= 0
+		// Limits and the outstanding amount count the net amount; the
+		// sender pays the gross amount.
+		fee = h.outboundFee(gross)
+		value = new(big.Int).Sub(gross, fee)
+		want = before.enabled && !before.paused && value.Sign() > 0 && h.fitsLimits(before, value, true) &&
+			value.Cmp(before.outstanding) <= 0 && gross.Cmp(h.balance(user)) <= 0
 	}
 	balance := h.balance(user)
 	ctx := h.ctx
@@ -572,7 +701,7 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 		h.requireUnchanged("outbound", before)
 		return
 	}
-	if spent := new(big.Int).Sub(balance, h.balance(user)); spent.Cmp(value) != 0 {
+	if spent := new(big.Int).Sub(balance, h.balance(user)); spent.Cmp(gross) != 0 {
 		h.t.Fatalf("step %d: sender spent %s for a transfer of %s", step, spent, amount)
 	}
 	events := ctx.EventManager().Events()
@@ -582,6 +711,7 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 		attributes[attribute.Key] = attribute.Value
 	}
 	if event.Type != "bridge_outbound_burned" || attributes["amount"] != value.String() ||
+		attributes["gross_amount"] != gross.String() || attributes["fee"] != fee.String() ||
 		attributes["destination"] != common.HexToAddress(strings.TrimSpace(destination)).Hex() {
 		h.t.Fatalf("step %d: outbound event %v does not carry the canonical burned values", step, attributes)
 	}
@@ -591,11 +721,13 @@ func (h *bridgeHarness) outbound(step int, userByte, amountByte, variant byte) {
 		h.t.Fatal(err)
 	}
 	record, found, err := h.keeper.GetOutboundTransfer(h.ctx, id)
-	if err != nil || !found || record.Amount != value.String() || record.Destination != attributes["destination"] ||
+	if err != nil || !found || record.Amount != value.String() || record.GrossAmount != gross.String() || record.FeeAmount != fee.String() ||
+		record.Destination != attributes["destination"] ||
 		record.Nonce != response.Nonce || record.Validate() != nil {
 		h.t.Fatalf("step %d: burn %s has no matching record: %+v (found %v, err %v)", step, response.RequestId, record, found, err)
 	}
 	h.burned.Add(h.burned, value)
+	h.fees.Add(h.fees, fee)
 	h.recordTransfer(value, true)
 }
 
@@ -771,7 +903,7 @@ func runBridgeSequence(t *testing.T, program []byte) {
 		program = program[4:]
 		before := h.snapshot()
 		var name string
-		switch op % 10 {
+		switch op % 11 {
 		case 0, 1:
 			name = "inbound"
 			h.inbound(step, a, b, c)
@@ -793,9 +925,12 @@ func runBridgeSequence(t *testing.T, program []byte) {
 		case 8:
 			name = "update"
 			h.update(step, a, b, c)
-		default:
+		case 9:
 			name = "warp"
 			h.warp(a, b)
+		default:
+			name = "fees"
+			h.setFees(step, a)
 		}
 		h.checkInvariants(step, name, before)
 	}
@@ -819,6 +954,14 @@ func FuzzBridgeOperationSequence(f *testing.F) {
 		{0, 2, 5, 0, 0, 2, 5, 0x40, 2, 2, 4, 0, 6, 0, 0, 0, 7, 0, 0, 0, 6, 4, 0, 0, 6, 9, 0, 0},
 		// non-canonical outbound amounts and supply cap
 		{0, 0, 7, 0, 4, 0, 1, 0, 4, 1, 2, 4, 4, 2, 3, 8, 8, 0, 0x32, 0, 0, 3, 11, 0, 0, 4, 11, 0, 9, 4, 3, 0, 0, 5, 13, 0},
+		// commissions: mint and burn under each fee setting, rejected settings,
+		// a burn that does not exceed the minimum fee, fees back to zero
+		{
+			10, 2, 0, 0, 0, 0, 7, 0, 4, 0, 2, 1, 4, 1, 0, 1, 10, 3, 0, 0, 4, 0, 1, 1, 4, 2, 3, 1, 10, 5, 0, 0, 10, 6, 0, 0,
+			10, 7, 0, 0, 10, 0x81, 0, 0, 10, 4, 0, 0, 0, 1, 5, 0, 4, 1, 6, 1, 10, 8, 0, 0, 0, 2, 9, 0, 10, 0, 0, 0, 0, 3, 4, 0, 4, 0, 4, 1,
+			// collect before maturity (nothing), 8 days later collect, then a burn pays on its way
+			10, 0x40, 0, 0, 10, 2, 0, 0, 4, 1, 2, 1, 9, 1, 200, 0, 10, 0x40, 0, 0, 4, 1, 2, 1, 9, 1, 200, 0, 4, 2, 2, 1,
+		},
 	}
 	for _, seed := range seeds {
 		f.Add(seed)

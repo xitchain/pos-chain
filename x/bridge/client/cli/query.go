@@ -22,7 +22,7 @@ func GetQueryCmd() *cobra.Command {
 	cmd.AddCommand(
 		GetAttestationStatusCmd(), GetRouteCmd(), GetSourceDepositKeyCmd(),
 		GetParamsCmd(), GetRouteConfigCmd(), GetOutstandingCmd(), GetDailyUsageCmd(), GetOutboundDailyUsageCmd(),
-		GetAttestationCmd(), GetSourceDepositCmd(), GetOutboundTransferCmd(),
+		GetAttestationCmd(), GetSourceDepositCmd(), GetOutboundTransferCmd(), GetFeeParamsCmd(), GetQuoteCmd(),
 	)
 	return cmd
 }
@@ -128,4 +128,19 @@ func GetAttestationStatusCmd() *cobra.Command {
 	}
 	flags.AddQueryFlagsToCmd(cmd)
 	return cmd
+}
+
+func GetFeeParamsCmd() *cobra.Command {
+	return typedQueryCmd("fee-params", "Query the bridge commission parameters", cobra.NoArgs,
+		func(cmd *cobra.Command, client types.QueryClient, _ []string) (proto.Message, error) {
+			return client.FeeParams(cmd.Context(), &types.QueryFeeParamsRequest{})
+		})
+}
+
+func GetQuoteCmd() *cobra.Command {
+	return typedQueryCmd("quote DIRECTION AMOUNT_ATOMIC",
+		"Query the commission, net amount and minimum amount of a transfer (DIRECTION is cronos_to_xitcoin or xitcoin_to_cronos)", cobra.ExactArgs(2),
+		func(cmd *cobra.Command, client types.QueryClient, args []string) (proto.Message, error) {
+			return client.Quote(cmd.Context(), &types.QueryQuoteRequest{Direction: args[0], Amount: args[1]})
+		})
 }
