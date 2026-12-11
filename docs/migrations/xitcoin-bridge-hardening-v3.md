@@ -18,12 +18,16 @@ rules below is gated by height.
 | Guardian pause expiry | any future time | at most 24 hours after the block time |
 | Guardian pause of a paused route | fails with code 17, pause ID not consumed | succeeds, changes nothing, consumes the pause ID, `already_paused = true` |
 | Guardian pause and the stored configuration | failed if any configuration field failed validation | needs only a valid route ID and guardian address |
-| Genesis | — | `outbound_daily_usage`, `processed_guardian_pauses`, `cronos_vault`, `cronos_asset` |
-| Queries | — | `OutboundDailyUsage` (`/xitcoin/bridge/v1/outbound_daily_usage`, `xitcoind query bridge outbound-daily-usage`) |
+| Commission | none | inbound `floor(amount * fee_bps / 10000)` out of the mint; outbound `max(min_outbound_fee, floor(amount * fee_bps / 10000))` paid by the sender, the net amount burned and released; to `fee_collector` |
+| Outbound amount not above the commission | — | refused, code 40 (`ErrAmountBelowFee`), nothing changes |
+| Messages | — | `MsgUpdateFeeParams` (bridge authority only; code 41 `ErrInvalidFeeParams`) |
+| Genesis | — | `outbound_daily_usage`, `processed_guardian_pauses`, `cronos_vault`, `cronos_asset`, `fee_params` |
+| Queries | — | `OutboundDailyUsage` (`/xitcoin/bridge/v1/outbound_daily_usage`, `xitcoind query bridge outbound-daily-usage`), `FeeParams` (`/xitcoin/bridge/v1/fee_params`, `fee-params`), `Quote` (`/xitcoin/bridge/v1/quote/{direction}/{amount}`, `quote`) |
 
 No signed format changes: the attestation, control action and guardian pause
 digests, the `update_route_config` payload hash and the outbound request ID
-(`sourceBurnId`) are byte-for-byte the same, so the relayer's cross-check
+(`sourceBurnId`) are byte-for-byte the same (outbound, the request ID now
+hashes the net amount, which is also the event's `amount`), so the relayer's cross-check
 vectors and approvals prepared before the upgrade stay valid (except a
 guardian pause signed with an expiry more than 24 hours ahead, which is
 refused until the block time comes within 24 hours of it).
@@ -35,6 +39,9 @@ refused until the block time comes within 24 hours of it).
 - `0x0e` holds the Cronos endpoints (JSON `{"vault":…,"asset":…}`).
 - `0x06 || pause ID` (consumed guardian pauses) is unchanged, and now
   exported in genesis.
+- `0x0f` holds the commission parameters (JSON `{"fee_bps":…,"min_outbound_fee":…,"fee_collector":…}`).
+- `0x0b || request ID` (outbound records) gains `gross_amount` (9) and
+  `fee_amount` (10); records written before the upgrade keep them empty.
 
 The module migration (`keeper.Migrate1to2`) cannot tell how much of the
 shared bucket was minted and how much burned. It keeps the bucket as the
@@ -51,6 +58,16 @@ repository `deployments/cronos-testnet.json`), only when the stored route is
 `0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9` fed by
 Cronos chain `338` and no endpoints are stored. Check after the upgrade with
 an export (`cronos_vault`, `cronos_asset`) or by reading store key `0x0e`.
+
+On every chain the handler finally stores the default commission
+(`SetBridgeFeeDefaults`): `fee_bps` 10 (0.10 %), `min_outbound_fee`
+1 XTC, paid to `evmd.BridgeFeeCollector`, unless commission parameters are
+already stored. `BridgeFeeCollector` is a placeholder constant in
+`evmd/upgrade_bridge_hardening_v3.go`: **it must be set to the owner's
+collector address before the release binary is built.** While it is empty,
+the handler fails before changing anything and the chain halts at the
+upgrade height. Check after the upgrade with
+`xitcoind query bridge fee-params`.
 
 ## Clients
 
@@ -69,6 +86,21 @@ an export (`cronos_vault`, `cronos_asset`) or by reading store key `0x0e`.
   needed.
 - `MsgInitiateOutboundTransfer` to the vault or the XTC token contract fails
   with `ErrInvalidCronosDestination` (code 7) and burns nothing.
+- Relayer and signers, outbound: `bridge_outbound_burned.amount` is now the
+  **net** amount (burned on Xitcoin, hashed into `request_id`, to release
+  on Cronos and to refund under `refundBurnId`). The event gains
+  `gross_amount` (what the sender paid) and `fee` (the commission); the
+  six existing attributes keep their names and formats. The vault releases
+  exactly `amount`, never `gross_amount`.
+- Inbound: `bridge_inbound_settled.amount` is still the attested (locked)
+  amount and the attestation is signed over it unchanged; the event gains
+  `fee` and `recipient_amount` (what the recipient received). The
+  `AttestationRecord` is unchanged.
+- The `OutboundTransfer` record gains `gross_amount` and `fee_amount`; a
+  client that checks the exact set of fields must accept them.
+- Wallets should call `Quote` before signing to show the commission and the
+  net amount; an outbound amount at or below the commission fails with
+  code 40.
 
 ## Mainnet genesis
 
@@ -80,6 +112,11 @@ finalized. `scripts/verify-xitcoin-mainnet-genesis.py` rejects a genesis
 without them, any other asset, a vault that is malformed, zero, `0x…dEaD` or
 the asset, and any pre-filled `outbound_daily_usage` or
 `processed_guardian_pauses`.
+
+It must also carry `fee_params` with `fee_bps` 10, `min_outbound_fee`
+`1000000000000000000` and an `xtc1` `fee_collector`;
+`scripts/verify-xitcoin-mainnet-genesis.py` rejects anything else, and the
+chain refuses a module or blocked collector at import.
 
 ## Genesis exported before the upgrade
 
