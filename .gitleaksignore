@@ -41,3 +41,10 @@ e9d829ea1f73b4867bf62eca43d87996739a6209:tests/solidity/suites/precompiles/hardh
 e9d829ea1f73b4867bf62eca43d87996739a6209:tests/solidity/suites/precompiles/hardhat.config.js:legacy-test-account:22
 e9d829ea1f73b4867bf62eca43d87996739a6209:tests/solidity/suites/revert_cases/hardhat.config.js:legacy-test-account:21
 e9d829ea1f73b4867bf62eca43d87996739a6209:tests/solidity/suites/revert_cases/hardhat.config.js:legacy-test-account:22
+# ML-DSA-65 public keys and gentx signatures of the local xitcoin-testnet-pq-1 rehearsal genesis (test fixture, public data only).
+scripts/testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json:generic-api-key:300
+scripts/testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json:generic-api-key:320
+scripts/testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json:generic-api-key:384
+scripts/testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json:generic-api-key:428
+scripts/testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json:generic-api-key:448
+scripts/testdata/xitcoin-testnet-pq-1-rehearsal-genesis.json:generic-api-key:512

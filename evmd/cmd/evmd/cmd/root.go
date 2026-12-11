@@ -125,10 +125,12 @@ func NewRootCmd() *cobra.Command {
 			}
 
 			// app.toml defaults follow the network: 101089 for the testnet,
-			// 101088 for mainnet, the testnet value for any other chain.
+			// 101088 for mainnet, 101090 for xitcoin-testnet-pq-1, the
+			// testnet value for any other chain. A new home has no chain ID
+			// in client.toml yet, so `init --chain-id` must be read too.
 			customAppTemplate, customAppConfig := config.InitAppConfig(
 				config.NativeDenom,
-				config.DefaultEVMChainID(initClientCtx.ChainID),
+				config.DefaultEVMChainID(commandChainID(cmd, initClientCtx.ChainID)),
 			)
 			customTMConfig := initCometConfig()
 
@@ -384,4 +386,13 @@ func getChainIDFromOpts(appOpts servertypes.AppOptions) (chainID string, err err
 	}
 
 	return chainID, err
+}
+
+// commandChainID returns the --chain-id flag of cmd when it was given on the
+// command line, otherwise fallback (the chain ID of client.toml).
+func commandChainID(cmd *cobra.Command, fallback string) string {
+	if flag := cmd.Flags().Lookup(flags.FlagChainID); flag != nil && flag.Changed {
+		return flag.Value.String()
+	}
+	return fallback
 }

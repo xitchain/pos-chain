@@ -40,3 +40,32 @@ func TestNetworkEVMChainIDs(t *testing.T) {
 	require.ErrorContains(t, ValidateEVMChainID(TestnetCosmosChainID, 101088), "requires evm.evm-chain-id = 101089")
 	require.ErrorContains(t, ValidateEVMChainID(MainnetCosmosChainID, 101089), "requires evm.evm-chain-id = 101088")
 }
+
+func TestPQTestnetNetwork(t *testing.T) {
+	network, known := KnownNetwork(PQTestnetCosmosChainID)
+	require.True(t, known)
+	require.Equal(t, PQTestnet, network)
+
+	authority, err := AdministrativeAuthority(PQTestnetCosmosChainID)
+	require.NoError(t, err)
+	require.Equal(t, PQTestnetAdministrativeMultisigAddress, authority)
+	require.NotEqual(t, TestnetAdministrativeMultisigAddress, authority)
+
+	// Its own EVM chain ID, distinct from the other public networks.
+	require.Equal(t, PQTestnetEVMChainID, DefaultEVMChainID(PQTestnetCosmosChainID))
+	require.NotEqual(t, TestnetEVMChainID, PQTestnetEVMChainID)
+	require.NotEqual(t, MainnetEVMChainID, PQTestnetEVMChainID)
+	require.NoError(t, ValidateEVMChainID(PQTestnetCosmosChainID, PQTestnetEVMChainID))
+	require.ErrorContains(t, ValidateEVMChainID(PQTestnetCosmosChainID, TestnetEVMChainID), "requires evm.evm-chain-id = 101090")
+
+	// An unset authority refuses the network, and it can never reuse the
+	// xitcoin-testnet-v2-1 multisig.
+	saved := PQTestnet
+	t.Cleanup(func() { PQTestnet = saved })
+	PQTestnet.AdministrativeAuthority = ""
+	_, err = AdministrativeAuthority(PQTestnetCosmosChainID)
+	require.ErrorContains(t, err, "not configured")
+	PQTestnet.AdministrativeAuthority = TestnetAdministrativeMultisigAddress
+	_, err = AdministrativeAuthority(PQTestnetCosmosChainID)
+	require.ErrorContains(t, err, "must not use the testnet administrative multisig")
+}

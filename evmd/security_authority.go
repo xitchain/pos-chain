@@ -45,11 +45,12 @@ func governanceProposalSubmissionEnabled() bool {
 	return governanceProposalSubmissionForTests.Load()
 }
 
-// validateNetworkAuthorities refuses a mainnet genesis that keeps the testnet
-// administrative multisig as a module authority. scripts/verify-xitcoin-
-// mainnet-genesis.py applies the same rule before a genesis is published.
+// validateNetworkAuthorities refuses a mainnet or xitcoin-testnet-pq-1
+// genesis that keeps the xitcoin-testnet-v2-1 administrative multisig as a
+// module authority. scripts/verify-xitcoin-mainnet-genesis.py applies the same
+// rule before a genesis is published.
 func validateNetworkAuthorities(chainID string, genesisState GenesisState) error {
-	if chainID != config.MainnetCosmosChainID {
+	if chainID != config.MainnetCosmosChainID && chainID != config.PQTestnetCosmosChainID {
 		return nil
 	}
 	for _, module := range []string{"validator_admission", "validator_incentives", "bridge"} {

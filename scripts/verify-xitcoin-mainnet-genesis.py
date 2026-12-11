@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""Blocking validation for a candidate Xitcoin mainnet genesis."""
+"""Blocking validation for a candidate Xitcoin mainnet genesis.
+
+`--network testnet-pq` applies the same rules to the genesis of
+xitcoin-testnet-pq-1, the public test network that rehearses the mainnet
+launch with ML-DSA-65 validators: only the network identity differs (chain
+ID, Cronos Testnet 338 and its tXTC token, the 2-of-3 authority).
+"""
 
 import argparse
 import base64
 import json
 import re
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
@@ -14,6 +21,28 @@ MAX_SUPPLY_ATOMIC = 5_250_000_000 * ATOMIC_PER_XTC
 # The Cronos XTC token contract (docs/bridge-architecture.md).
 CRONOS_XTC_CONTRACT = "0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991"
 VALIDATOR_STAKE_ATOMIC = 5_000_000 * ATOMIC_PER_XTC
+# min_self_delegation of the genesis validators: below the 5,000,000 XTC
+# self-stake, so that a downtime slash (0.01 %) or a double-sign slash that a
+# validator survives never leaves its self-delegation under its own minimum.
+# The staking module refuses MsgUnjail in that case; with min_self_delegation
+# equal to the stake, any slash would lock the validator out until it bought
+# more stake. 4,900,000 XTC leaves 2 % of headroom.
+VALIDATOR_MIN_SELF_DELEGATION_ATOMIC = 4_900_000 * ATOMIC_PER_XTC
+# x/validatoradmission minimum_self_delegation: the minimum self-delegation
+# to create a validator, and the minimum min_self_delegation of a validator
+# created after genesis (x/validatoradmission/policy.go).
+ADMISSION_MINIMUM_SELF_DELEGATION_ATOMIC = 5_000_000 * ATOMIC_PER_XTC
+# x/slashing parameters (Cosmos Hub values): a validator is jailed after
+# missing 95 % of the last 10,000 blocks (about 15 hours at 5.3 s per block),
+# loses 0.01 % for downtime and may unjail after 10 minutes; double signing
+# costs 5 % and tombstones the validator (no unjail).
+SLASHING_PARAMS = {
+    "signed_blocks_window": 10_000,
+    "min_signed_per_window": Decimal("0.05"),
+    "downtime_jail_duration_seconds": 600,
+    "slash_fraction_double_sign": Decimal("0.05"),
+    "slash_fraction_downtime": Decimal("0.0001"),
+}
 # The Xitcoin Testnet 2-of-3 administrative multisig. evmd/config/network.go
 # refuses it as the mainnet authority; it must not appear in a mainnet genesis.
 TESTNET_ADMINISTRATIVE_MULTISIG = "xtc1vza8zsgvrfwmve084ytd8xqdkkm7u9e5csctc2"
@@ -39,6 +68,44 @@ EXPECTED_MONIKERS = {
     "Xitcoin Meridian",
     "Xitcoin Zenith",
 }
+
+
+@dataclass(frozen=True)
+class Network:
+    """Identity of the network a candidate genesis is checked for."""
+
+    name: str
+    chain_id: str
+    # EVM chain ID of the Cronos network that feeds the bridge route.
+    cronos_chain_id: str
+    # XTC token contract on that Cronos network (bridge.cronos_asset).
+    cronos_xtc_contract: str
+    # Chain IDs of other networks that must not appear in the candidate.
+    foreign_chain_ids: tuple
+    # Expected administrative authority (validator_admission and
+    # validator_incentives), or None when it is decided at the ceremony; it
+    # must match evmd/config/network.go.
+    authority: str = None
+
+
+MAINNET = Network(
+    name="mainnet",
+    chain_id="xitcoin",
+    cronos_chain_id="25",
+    cronos_xtc_contract=CRONOS_XTC_CONTRACT,
+    foreign_chain_ids=("xitcoin-testnet",),
+)
+# xitcoin-testnet-pq-1 (evmd/config/network.go PQTestnet). Its genesis must
+# not reuse anything of xitcoin-testnet-v2-1, which keeps running.
+TESTNET_PQ = Network(
+    name="testnet-pq",
+    chain_id="xitcoin-testnet-pq-1",
+    cronos_chain_id="338",
+    cronos_xtc_contract="0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c",
+    foreign_chain_ids=("xitcoin-testnet-v2-1", "xitcoin-testnet-1"),
+    authority="xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03",
+)
+NETWORKS = {network.name: network for network in (MAINNET, TESTNET_PQ)}
 
 
 def fail(message):
@@ -138,11 +205,27 @@ def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def account_address(account):
+    """Address of a genesis auth account: a BaseAccount carries it directly,
+    a ModuleAccount (for example validator_incentives) under base_account."""
+    if "address" in account:
+        return account["address"]
+    base = account.get("base_account")
+    if isinstance(base, dict) and "address" in base:
+        return base["address"]
+    fail("genesis auth account without an address")
+
+
+def user_account_addresses(accounts):
+    """Addresses of the accounts that belong to someone. Module accounts are
+    excluded: their address is derived from the module name, so it is the
+    same on every network and is not a reused identity."""
+    return {account_address(a) for a in accounts if "base_account" not in a or "name" not in a}
+
+
 def collect_testnet_identities(testnet):
     app = require(testnet, "app_state")
-    accounts = {
-        account["address"] for account in require(app, "auth", "accounts")
-    }
+    accounts = user_account_addresses(require(app, "auth", "accounts"))
     operator_addresses = set()
     consensus_keys = set()
     signer_keys = set()
@@ -154,9 +237,6 @@ def collect_testnet_identities(testnet):
             signer_keys.add(signer["public_key"]["key"])
     authority = require(app, "validator_admission", "authority")
     return accounts, operator_addresses, consensus_keys, signer_keys, authority
-
-
-CRONOS_MAINNET_CHAIN_ID = "25"
 
 
 def check_gentx_signatures(gentx):
@@ -189,7 +269,38 @@ def check_gentx_signatures(gentx):
         fail(f"gentx signature must be 64 bytes, or 65 bytes with V 27 or 28 (EIP-712), got {len(signature)} bytes")
 
 
-def validate_bridge(bridge, expected_bootstrap):
+def check_slashing(candidate):
+    """x/slashing must use the reviewed parameters (SLASHING_PARAMS).
+
+    With 4 genesis validators the chain stops when 2 are missing. A short
+    window (100 blocks, about 9 minutes) jailed a validator after 5 minutes of
+    maintenance; one jailed validator plus one more outage then halted the
+    network. The Cosmos Hub values give 15 hours before jailing, a 0.01 %
+    downtime penalty and keep double signing at 5 % with tombstoning.
+    """
+    params = require(candidate, "app_state", "slashing", "params")
+    expected = SLASHING_PARAMS
+    try:
+        window = int(params.get("signed_blocks_window", ""))
+        min_signed = Decimal(params.get("min_signed_per_window", ""))
+        double_sign = Decimal(params.get("slash_fraction_double_sign", ""))
+        downtime = Decimal(params.get("slash_fraction_downtime", ""))
+    except (ValueError, InvalidOperation):
+        fail("slashing params must be numbers")
+    jail = params.get("downtime_jail_duration", "")
+    if window != expected["signed_blocks_window"]:
+        fail("slashing.params.signed_blocks_window must be 10000")
+    if min_signed != expected["min_signed_per_window"]:
+        fail("slashing.params.min_signed_per_window must be 0.05")
+    if downtime != expected["slash_fraction_downtime"]:
+        fail("slashing.params.slash_fraction_downtime must be 0.0001")
+    if double_sign != expected["slash_fraction_double_sign"]:
+        fail("slashing.params.slash_fraction_double_sign must be 0.05")
+    if jail != f"{expected['downtime_jail_duration_seconds']}s":
+        fail("slashing.params.downtime_jail_duration must be 600s")
+
+
+def validate_bridge(bridge, expected_bootstrap, network=MAINNET):
     """Bridge genesis: one paused, disabled route backed by the bootstrap.
 
     Genesis XTC is backed by the Cronos bootstrap reserve that the escrow
@@ -199,14 +310,14 @@ def validate_bridge(bridge, expected_bootstrap):
     collateral. Nothing may be pre-consumed.
     """
     if bridge.get("paused") is not True:
-        fail("bridge must be paused in the mainnet genesis")
+        fail(f"bridge must be paused in the {network.name} genesis")
     route = bridge.get("route_config")
     if not isinstance(route, dict):
         fail("bridge.route_config is required (paused requires a route)")
     if route.get("enabled") is not False:
-        fail("bridge route must be disabled in the mainnet genesis")
-    if route.get("source_chain_id") != CRONOS_MAINNET_CHAIN_ID:
-        fail("bridge.route_config.source_chain_id must be Cronos mainnet (25)")
+        fail(f"bridge route must be disabled in the {network.name} genesis")
+    if route.get("source_chain_id") != network.cronos_chain_id:
+        fail(f"bridge.route_config.source_chain_id must be {network.cronos_chain_id} on {network.name}")
     try:
         outstanding = int(str(bridge.get("outstanding_amount", "")))
     except ValueError:
@@ -228,9 +339,9 @@ def validate_bridge(bridge, expected_bootstrap):
         fail("bridge must not start with transfer records or daily usage")
     # The chain refuses these two addresses as outbound destinations (a
     # release to them can never succeed). No message can set them after
-    # genesis, only a chain upgrade, so the mainnet genesis must carry both.
+    # genesis, only a chain upgrade, so the genesis must carry both.
     asset = bridge.get("cronos_asset")
-    if not isinstance(asset, str) or asset.lower() != CRONOS_XTC_CONTRACT.lower():
+    if not isinstance(asset, str) or asset.lower() != network.cronos_xtc_contract.lower():
         fail("bridge.cronos_asset is required and must be the Cronos XTC contract")
     vault = bridge.get("cronos_vault")
     if (not isinstance(vault, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", vault)
@@ -254,28 +365,30 @@ def validate_bridge(bridge, expected_bootstrap):
     collector = fees.get("fee_collector")
     if (not isinstance(collector, str) or not re.fullmatch(r"xtc1[02-9ac-hj-np-z]{38}", collector)
             or collector == TESTNET_ADMINISTRATIVE_MULTISIG):
-        fail("bridge.fee_params.fee_collector must be a mainnet xtc1 account")
+        fail(f"bridge.fee_params.fee_collector must be a {network.name} xtc1 account")
 
 
-def validate(candidate, testnet, expected_bootstrap):
-    if candidate.get("chain_id") != "xitcoin":
-        fail("mainnet Cosmos chain ID must be xitcoin")
+def validate(candidate, testnet, expected_bootstrap, network=MAINNET):
+    if candidate.get("chain_id") != network.chain_id:
+        fail(f"{network.name} Cosmos chain ID must be {network.chain_id}")
     if candidate.get("initial_height") != 1:
-        fail("mainnet must start at height 1")
+        fail(f"{network.name} must start at height 1")
     if not candidate.get("genesis_time"):
         fail("genesis_time is required")
 
     serialized = json.dumps(candidate, sort_keys=True)
-    if "xitcoin-testnet" in serialized:
-        fail("testnet identity remains in candidate genesis")
+    for foreign in network.foreign_chain_ids:
+        if foreign in serialized:
+            fail(f"another network's identity ({foreign}) remains in candidate genesis")
     if TESTNET_ADMINISTRATIVE_MULTISIG in serialized:
         fail("candidate genesis contains the testnet administrative multisig")
 
     check_post_quantum_consensus(candidate)
     check_ibc_closed(candidate)
+    check_slashing(candidate)
 
     app = require(candidate, "app_state")
-    validate_bridge(require(app, "bridge"), expected_bootstrap)
+    validate_bridge(require(app, "bridge"), expected_bootstrap, network)
 
     for path in (
         ("evm", "params", "evm_denom"),
@@ -342,13 +455,13 @@ def validate(candidate, testnet, expected_bootstrap):
     ) = collect_testnet_identities(testnet)
 
     accounts = require(app, "auth", "accounts")
-    account_addresses = {account["address"] for account in accounts}
+    account_addresses = user_account_addresses(accounts)
     if account_addresses & test_accounts:
         fail("candidate reuses one or more testnet account addresses")
 
     gentxs = require(app, "genutil", "gen_txs")
     if len(gentxs) != 4:
-        fail("mainnet must start with exactly four reviewed validator gentxs")
+        fail(f"{network.name} must start with exactly four reviewed validator gentxs")
 
     monikers = set()
     operators = set()
@@ -368,8 +481,9 @@ def validate(candidate, testnet, expected_bootstrap):
         value = message["value"]
         if value != {"denom": "axtc", "amount": str(VALIDATOR_STAKE_ATOMIC)}:
             fail("every initial validator must self-delegate exactly 5,000,000 XTC")
-        if message["min_self_delegation"] != str(VALIDATOR_STAKE_ATOMIC):
-            fail("validator minimum self-delegation is inconsistent")
+        if message["min_self_delegation"] != str(VALIDATOR_MIN_SELF_DELEGATION_ATOMIC):
+            fail("every initial validator must set min_self_delegation to exactly 4,900,000 XTC "
+                 "(below its 5,000,000 XTC self-delegation, so that a slash never prevents unjailing)")
         delegated_total += int(value["amount"])
         for signer in gentx["auth_info"]["signer_infos"]:
             signer_keys.add(signer["public_key"]["key"])
@@ -394,8 +508,10 @@ def validate(candidate, testnet, expected_bootstrap):
     for module in ("validator_admission", "validator_incentives"):
         authority = require(app, module, "authority")
         if not authority or authority in {test_authority, TESTNET_ADMINISTRATIVE_MULTISIG}:
-            fail(f"{module}.authority must be the reviewed mainnet authority, not empty or the testnet multisig")
-    if admission["minimum_self_delegation"] != f"{VALIDATOR_STAKE_ATOMIC}axtc":
+            fail(f"{module}.authority must be the reviewed {network.name} authority, not empty or the testnet multisig")
+        if network.authority is not None and authority != network.authority:
+            fail(f"{module}.authority must be {network.authority} (evmd/config/network.go)")
+    if admission["minimum_self_delegation"] != f"{ADMISSION_MINIMUM_SELF_DELEGATION_ATOMIC}axtc":
         fail("validator-admission minimum self-delegation is inconsistent")
 
     if expected_bootstrap < delegated_total:
@@ -413,6 +529,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--genesis", required=True, type=Path)
     parser.add_argument(
+        "--network",
+        choices=sorted(NETWORKS),
+        default=MAINNET.name,
+        help="network the genesis is for (default: mainnet)",
+    )
+    parser.add_argument(
         "--expected-bootstrap-xtc", required=True, type=parse_xtc
     )
     parser.add_argument(
@@ -427,9 +549,10 @@ def main():
         load_json(args.genesis),
         load_json(args.testnet_genesis),
         args.expected_bootstrap_xtc,
+        NETWORKS[args.network],
     )
     print(json.dumps(result, indent=2, sort_keys=True))
-    print("mainnet_genesis_validation=OK")
+    print(f"{args.network.replace('-', '_')}_genesis_validation=OK")
 
 
 if __name__ == "__main__":

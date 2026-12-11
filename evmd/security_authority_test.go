@@ -1,6 +1,7 @@
 package evmd
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -52,6 +53,20 @@ func TestTestnetAppUsesTestnetAuthorities(t *testing.T) {
 	require.Equal(t, TestnetAdministrativeMultisigAddress, upgradeAuthority.Address)
 }
 
+func TestPQTestnetAppUsesItsOwnAuthority(t *testing.T) {
+	app := newNetworkApp(config.PQTestnetCosmosChainID, config.PQTestnetEVMChainID, nil)
+	require.Equal(t, config.PQTestnetAdministrativeMultisigAddress, app.BridgeKeeper.Authority())
+	upgradeAuthority, err := app.UpgradeKeeper.Authority(context.Background(), nil)
+	require.NoError(t, err)
+	require.Equal(t, config.PQTestnetAdministrativeMultisigAddress, upgradeAuthority.Address)
+	require.NotEqual(t, TestnetAdministrativeMultisigAddress, upgradeAuthority.Address)
+	// A node of the PQ testnet with the xitcoin-testnet-v2-1 EVM chain ID
+	// refuses to start.
+	require.PanicsWithError(t, "Xitcoin PQ Testnet (xitcoin-testnet-pq-1) requires evm.evm-chain-id = 101090 in app.toml, got 101089", func() {
+		newNetworkApp(config.PQTestnetCosmosChainID, config.TestnetEVMChainID, nil)
+	})
+}
+
 func TestPublicNetworksRefuseWrongIdentity(t *testing.T) {
 	// A testnet node configured with another EVM chain ID would disagree
 	// with the other nodes on transaction validity.
@@ -70,6 +85,7 @@ func TestMainnetGenesisRefusesTestnetMultisig(t *testing.T) {
 	}
 	require.NoError(t, validateNetworkAuthorities(config.TestnetCosmosChainID, genesis))
 	require.ErrorContains(t, validateNetworkAuthorities(config.MainnetCosmosChainID, genesis), "must not use the testnet administrative multisig")
+	require.ErrorContains(t, validateNetworkAuthorities(config.PQTestnetCosmosChainID, genesis), "must not use the testnet administrative multisig")
 
 	genesis["validator_incentives"] = json.RawMessage(`{"authority":"xtc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnrql8a"}`)
 	require.NoError(t, validateNetworkAuthorities(config.MainnetCosmosChainID, genesis))

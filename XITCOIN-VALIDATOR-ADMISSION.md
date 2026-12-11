@@ -67,6 +67,10 @@ Production custody, recovery and signer-change procedures must be documented and
 ## Enforcement in the node software
 
 - Validator creation requires an approved operator, a self-delegation of at least 5,000,000 XTC and, after genesis, `min_self_delegation` of at least 5,000,000 XTC, so the staking module keeps enforcing the minimum for the life of the validator.
+- Keep the self-delegation above `min_self_delegation`. A slash lowers the self-delegation; if it falls below `min_self_delegation`, the staking module refuses `MsgUnjail` until the operator adds stake. With the downtime slash of 0.01 %, a validator created with exactly 5,000,000 XTC and `min_self_delegation` 5,000,000 XTC could not unjail after one downtime jailing (measured on the `xitcoin-testnet-pq-1` rehearsal with a 1 % slash: 4,950,000 XTC left, unjail refused until 50,000 XTC were added). Therefore:
+  - genesis validators self-delegate 5,000,000 XTC with `min_self_delegation` 4,900,000 XTC (2 % headroom; `scripts/verify-xitcoin-mainnet-genesis.py` requires these values; the admission check of `min_self_delegation` does not apply at genesis);
+  - validators created after genesis must set `min_self_delegation` to at least 5,000,000 XTC and should self-delegate at least 5,100,000 XTC;
+  - every operator keeps a small liquid balance on its operator account to pay the fees of `MsgUnjail` and other operations.
 - `MsgCreateValidator` and `MsgUnjail` must be signed by the operator itself. They are rejected inside an authz `MsgExec` at any depth, including a self-granted one, and grants for them are rejected.
 - The checks also run inside the staking module (staking hook) and in front of the staking and slashing precompiles, which are inactive on the testnet.
 - A revoked validator cannot unjail through any of these paths.
@@ -84,6 +88,19 @@ impact are described in
 [docs/validator-consensus-keys.md](docs/validator-consensus-keys.md).
 
 The active testnet `xitcoin-testnet-v2-1` still uses ed25519 validator keys.
+`xitcoin-testnet-pq-1` uses ML-DSA-65 validator keys from genesis and
+rehearses the mainnet launch; see [docs/testnet-pq.md](docs/testnet-pq.md).
+
+## Downtime and slashing
+
+The mainnet and `xitcoin-testnet-pq-1` genesis use the Cosmos Hub slashing
+values: `signed_blocks_window` 10,000, `min_signed_per_window` 0.05,
+`slash_fraction_downtime` 0.0001, `downtime_jail_duration` 600s and
+`slash_fraction_double_sign` 0.05 (double signing also tombstones the
+validator). A validator is jailed only after missing 95 % of the last 10,000
+blocks (about 15 hours), so routine maintenance never jails it; with four
+validators, one jailed validator plus one more outage would otherwise halt
+the chain. `scripts/verify-xitcoin-mainnet-genesis.py` requires these values.
 
 ## Mandatory validation
 

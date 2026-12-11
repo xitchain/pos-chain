@@ -34,6 +34,9 @@
 
 ### FEATURES
 
+- New public test network `xitcoin-testnet-pq-1` (EVM chain ID 101090), with ML-DSA-65 validators from genesis, run alongside `xitcoin-testnet-v2-1` as the rehearsal of the mainnet launch: compiled-in identity and 2-of-3 administrative authority `xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03` (`evmd/config/network.go`); a node refuses another EVM chain ID and a genesis that keeps the `xitcoin-testnet-v2-1` multisig as an authority. `scripts/verify-xitcoin-mainnet-genesis.py --network testnet-pq` applies the mainnet genesis rules to it. See `docs/testnet-pq.md`.
+- Genesis rules (mainnet and `xitcoin-testnet-pq-1`): Cosmos Hub slashing values (`signed_blocks_window` 10000, `min_signed_per_window` 0.05, `slash_fraction_downtime` 0.0001, `downtime_jail_duration` 600s, `slash_fraction_double_sign` 0.05), and genesis validators self-delegate 5,000,000 XTC with `min_self_delegation` 4,900,000 XTC so that a downtime slash never prevents unjailing. See `XITCOIN-VALIDATOR-ADMISSION.md`.
+
 - Bridge commission (`xitcoin-bridge-hardening-v3`): every transfer pays `fee_bps` (default 0.10 %, cap 1 %) of the amount, at least `min_outbound_fee` outbound (default 1 XTC, cap 100 XTC), to `fee_collector`, charged to the client in the same transaction. Outbound burns and releases the net amount (`bridge_outbound_burned.amount`, request ID, record), with `gross_amount` and `fee` alongside; an amount not above the commission is refused (code 40). Outbound commissions are held by the module for 7 days, then paid to the current collector by `MsgCollectOutboundFees` (anyone, CLI `tx bridge collect-outbound-fees`; never by user transfers); inbound commissions are taken only at mint. `Quote` also reports today's room (`max_transfer_amount`, `daily_remaining_amount`, `max_amount_today`). `MsgUpdateFeeParams` (authority only), `FeeParams` and `Quote` queries, genesis `fee_params`. On `xitcoin-testnet-v2-1` the upgrade pays the commissions to the testnet bridge submitter; elsewhere it refuses to run while `evmd.BridgeFeeCollector` is unset. On `xitcoin-testnet-v2-1` it also stores the new Cronos Testnet vault `0x69eAc16c…114F` as endpoint and sets the route limits to 1.5 billion XTC per day and per transfer, outstanding cap 5.25 billion XTC. See `docs/bridge-architecture.md#commission`.
 - ML-DSA-65 signature verification precompile at `0x0000000000000000000000000000000000000900` (FIPS 204, empty context; 13 500 gas + 8 gas per 32-byte word of message; EIP-8051 style), Solidity library `MLDSA65.sol` and example wallet `MLDSA65Wallet.sol`. Activated in new genesis files and by the `xitcoin-sdk-v0.55` upgrade.
 
@@ -51,6 +54,10 @@
 - [\#1228](https://github.com/cosmos/evm/pull/1228) Respect `ctx.IsSigverifyTx()` in EVM signature verification, mirroring x/auth to allow applications skip redundant ecrecover for txs the node already verified.
 
 ### BUG FIXES
+
+- `xitcoind init --chain-id <id>` on a new home wrote the EVM chain ID of `xitcoin-testnet-v2-1` (101089) to `app.toml` for every chain, including mainnet (101088): the default now follows the `--chain-id` flag.
+- `scripts/verify-xitcoin-mainnet-genesis.py` failed (`KeyError: 'address'`) on the published `xitcoin-testnet-v2-1` genesis, which holds a module account, and counted module accounts (same address on every network) as reused testnet identities.
+- `docs/validator-consensus-keys.md`: disk estimates counted the block only; measured about 50 KB per block with four ML-DSA-65 validators (block store keeps every commit), with pruning guidance.
 
 - [\#1223](https://github.com/cosmos/evm/pull/1223) Reject EVM txs below the base fee at mempool insert instead of silently queuing them.
 - [\#1214](https://github.com/cosmos/evm/pull/1214) Emit the canonical CometBFT block hash in the `newHeads` subscription so it matches `eth_getBlockByNumber` (completes [\#725](https://github.com/cosmos/evm/pull/725)).
