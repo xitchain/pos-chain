@@ -2,7 +2,7 @@
 ARG IMG_TAG=latest
 
 # Compile the xitcoind binary. The Go version follows go.mod.
-FROM golang:1.26.11-alpine AS evmd-builder
+FROM golang:1.26.12-alpine AS evmd-builder
 WORKDIR /work
 ENV PACKAGES="curl build-base git bash file linux-headers eudev-dev"
 RUN apk add --no-cache $PACKAGES

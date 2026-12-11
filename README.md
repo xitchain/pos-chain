@@ -93,7 +93,7 @@ Contract addresses and audit claims are maintained only in `contracts`. Network 
 
 ## Build
 
-Prerequisites: Go 1.26.11 (see `go.mod`), Node.js 24 and the toolchain documented by the project.
+Prerequisites: Go 1.26.12 (see `go.mod`), Node.js 24 and the toolchain documented by the project.
 
 ```bash
 git clone https://github.com/xitcoin-xtc/pos-chain.git
