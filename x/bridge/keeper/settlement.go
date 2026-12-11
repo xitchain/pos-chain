@@ -91,11 +91,20 @@ func (k Keeper) InitiateOutboundTransfer(ctx sdk.Context, config types.RouteConf
 	if err != nil {
 		return [32]byte{}, 0, err
 	}
+	// The Cronos vault and XTC token contract can never receive a release:
+	// refused here, before any limit is consumed or anything is burned.
+	endpoints, err := k.GetCronosEndpoints(ctx)
+	if err != nil {
+		return [32]byte{}, 0, err
+	}
+	if err := endpoints.RefuseDestination(cronosDestination); err != nil {
+		return [32]byte{}, 0, err
+	}
 	amount, err := types.ParseAmount(amountText)
 	if err != nil {
 		return [32]byte{}, 0, err
 	}
-	if err := k.checkAndRecordLimits(ctx, config, amount); err != nil {
+	if err := k.checkAndRecordLimits(ctx, config, amount, outboundDailyUsagePrefix); err != nil {
 		return [32]byte{}, 0, err
 	}
 	outstanding := k.OutstandingAmount(ctx)

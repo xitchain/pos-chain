@@ -21,7 +21,7 @@ func GetQueryCmd() *cobra.Command {
 	}
 	cmd.AddCommand(
 		GetAttestationStatusCmd(), GetRouteCmd(), GetSourceDepositKeyCmd(),
-		GetParamsCmd(), GetRouteConfigCmd(), GetOutstandingCmd(), GetDailyUsageCmd(),
+		GetParamsCmd(), GetRouteConfigCmd(), GetOutstandingCmd(), GetDailyUsageCmd(), GetOutboundDailyUsageCmd(),
 		GetAttestationCmd(), GetSourceDepositCmd(), GetOutboundTransferCmd(),
 	)
 	return cmd
@@ -72,9 +72,16 @@ func GetOutstandingCmd() *cobra.Command {
 }
 
 func GetDailyUsageCmd() *cobra.Command {
-	return typedQueryCmd("daily-usage", "Query the route's daily limit usage for the UTC day of the queried block", cobra.NoArgs,
+	return typedQueryCmd("daily-usage", "Query the route's inbound (mint) daily limit usage for the UTC day of the queried block", cobra.NoArgs,
 		func(cmd *cobra.Command, client types.QueryClient, _ []string) (proto.Message, error) {
 			return client.DailyUsage(cmd.Context(), &types.QueryDailyUsageRequest{})
+		})
+}
+
+func GetOutboundDailyUsageCmd() *cobra.Command {
+	return typedQueryCmd("outbound-daily-usage", "Query the route's outbound (burn) daily limit usage for the UTC day of the queried block", cobra.NoArgs,
+		func(cmd *cobra.Command, client types.QueryClient, _ []string) (proto.Message, error) {
+			return client.OutboundDailyUsage(cmd.Context(), &types.QueryOutboundDailyUsageRequest{})
 		})
 }
 

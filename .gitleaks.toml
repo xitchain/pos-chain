@@ -17,6 +17,8 @@ stopwords = [
   '''secp256k1''',
   '''0x205CF44075E77A3543abC690437F3b2819bc450a''',
   '''0x8FA78CEB7F04118Ec6d06AaC37Ca854691d8e963''',
+  '''0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c''',
+  '''0x1c94273C0b199b139D82da3786C9eCbE189D5919''',
 ]
 regexes = [
   '''^s\.[Uu]seLegacyEIP712TypedData$''',

@@ -4,12 +4,15 @@
 import argparse
 import base64
 import json
+import re
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 
 ATOMIC_PER_XTC = 10**18
 MAX_SUPPLY_ATOMIC = 5_250_000_000 * ATOMIC_PER_XTC
+# The Cronos XTC token contract (docs/bridge-architecture.md).
+CRONOS_XTC_CONTRACT = "0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991"
 VALIDATOR_STAKE_ATOMIC = 5_000_000 * ATOMIC_PER_XTC
 # The Xitcoin Testnet 2-of-3 administrative multisig. evmd/config/network.go
 # refuses it as the mainnet authority; it must not appear in a mainnet genesis.
@@ -216,8 +219,21 @@ def validate_bridge(bridge, expected_bootstrap):
         fail("bridge must not start with processed source deposits")
     if bridge.get("control_nonce", 0) != 0 or bridge.get("outbound_nonce", 0) != 0:
         fail("bridge control and outbound nonces must start at zero")
-    if bridge.get("attestation_records") or bridge.get("outbound_transfers") or bridge.get("daily_usage"):
+    if (bridge.get("attestation_records") or bridge.get("outbound_transfers") or bridge.get("daily_usage")
+            or bridge.get("outbound_daily_usage")):
         fail("bridge must not start with transfer records or daily usage")
+    # The chain refuses these two addresses as outbound destinations (a
+    # release to them can never succeed). No message can set them after
+    # genesis, only a chain upgrade, so the mainnet genesis must carry both.
+    asset = bridge.get("cronos_asset")
+    if not isinstance(asset, str) or asset.lower() != CRONOS_XTC_CONTRACT.lower():
+        fail("bridge.cronos_asset is required and must be the Cronos XTC contract")
+    vault = bridge.get("cronos_vault")
+    if (not isinstance(vault, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", vault)
+            or int(vault, 16) in (0, 0xdead) or vault.lower() == asset.lower()):
+        fail("bridge.cronos_vault is required and must be the address of the Cronos bridge vault")
+    if bridge.get("processed_guardian_pauses"):
+        fail("bridge must not start with processed guardian pauses")
     if bridge.get("signer_set_version", 1) != 1:
         fail("bridge signer set version must start at 1")
 

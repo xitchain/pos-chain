@@ -26,12 +26,12 @@ Components: the `x/bridge` module on Xitcoin (this repository), `CronosBridgeVau
 2. The relayer waits for the configured confirmation depth and builds an approval request for that deposit.
 3. Each signer service independently re-checks the finalized deposit and signs the attestation digest (two of three signatures are needed).
 4. Anyone submits `MsgSubmitAttestation` with the attestation fields and two signatures.
-5. The module checks, in order: route configured, route ID, route enabled and not paused, deadline against block time, source chain ID equals the route's `source_chain_id`, two distinct configured signers over the network-specific digest, source deposit not processed before, per-transfer and daily limits, recipient is not a blocked module account, outstanding limit and XTC maximum supply. It then records the replay key, mints native XTC to the recipient and increases `outstanding_amount`. Any failure reverts the whole transaction.
+5. The module checks, in order: route configured, route ID, route enabled and not paused, deadline against block time, source chain ID equals the route's `source_chain_id`, two distinct configured signers over the network-specific digest, source deposit not processed before, per-transfer and inbound daily limits, recipient is not a blocked module account, outstanding limit and XTC maximum supply. It then records the replay key, mints native XTC to the recipient and increases `outstanding_amount`. Any failure reverts the whole transaction.
 
 ### Xitcoin to Cronos
 
 1. A holder submits `MsgInitiateOutboundTransfer(route_id, destination, amount)`.
-2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them), per-transfer and daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
+2. The module checks the route is enabled and not paused, the destination is an EVM address other than the zero and `0x…dEaD` addresses (the vault refuses to release to them) and other than the route's Cronos endpoints (the vault itself and the Cronos XTC token contract, see [Cronos endpoints](#cronos-endpoints)), per-transfer and outbound daily limits, and `amount <= outstanding_amount`. It then moves the XTC to the module, burns it, decreases `outstanding_amount` and emits `bridge_outbound_burned` with a `request_id`.
 3. Signers verify the finalized burn and sign the vault's EIP-712 `Release` for `sourceBurnId = request_id`.
 4. Anyone submits the release to the vault, which enforces its own replay protection and limits.
 
@@ -52,9 +52,10 @@ The Cronos `depositId` itself commits to the Cronos chain ID, vault, route, depo
 ## Replay protection
 
 - Inbound: the replay key is the source deposit, `sha256("xitcoin-bridge-source-deposit-v1" || 0x00 || source_chain_id || 0x00 || source_ref)` (`Attestation.ID`). It excludes the deadline and every other signed field, so any number of approvals for one deposit (for example a re-issued approval with a later deadline) can mint at most once. Keys are stored under prefix `0x01`, exported in genesis as `processed_source_deposits` and queried with `attestation` (or `attestation-status`).
-- Outbound: the vault records each `sourceBurnId` once.
+- Outbound: the vault records each `sourceBurnId` once. `sourceBurnId` is the chain's `request_id`, `sha256(route_id || 0x00 || sender || 0x00 || lowercase 0x destination || 0x00 || amount || 0x00 || outbound nonce)` (`types.OutboundRequestID`). It contains no Xitcoin chain ID: two Xitcoin networks get distinct request IDs for otherwise identical burns only through their route IDs. On Xitcoin the route ID is the Cronos bytes32 route ID, derived from a route label that names the Xitcoin chain (`XTC:CRONOS-TESTNET:338:XITCOIN-TESTNET-V2-1` for `0x21121c16…5cd9`), and each route has its own vault. Every network must therefore use its own route ID and its own vault; the format is pinned by `types/request_id_test.go` and is not changed, because the vault, the stored transfer records and burns already made depend on it.
 - Control actions: the control nonce is strictly sequential (`control_nonce`, store key `0x09`). An action is accepted only with nonce `control_nonce + 1`; `update_route_config` and `resume_route` share the sequence. An older signed action that is still inside its validity window can therefore never be applied after a newer one.
-- Guardian pauses: each pause action ID is recorded once and expires; a pause can only set `paused = true`.
+- Guardian pauses: each pause action ID (store prefix `0x06`) is recorded once, and a pause can only set `paused = true`. When it is applied, a pause must not have expired and must expire at most 24 hours after the block time (`types.MaxGuardianPauseWindowSeconds`); a pause signed with a later expiry is refused until the block time comes within 24 hours of it. A valid pause of a route that is already paused succeeds without changing the route, consumes its ID and emits `bridge_route_paused` with `already_paused = true`: a failed transaction reverts every write, so refusing it would leave the ID unconsumed and its signed bytes, public in the failed transaction, usable again after a resume. Consumed pause IDs are exported in genesis as `processed_guardian_pauses` (canonical `0x`-prefixed lowercase hex) and imported again.
+- A guardian pause reads only the route ID and the guardian address of the stored configuration (`types.ValidateGuardianPauseKey`). It does not apply the full configuration validation, so a stored configuration that a stricter release rejects can still be paused. Every other bridge message still requires a fully valid configuration.
 
 ## Roles
 
@@ -75,7 +76,7 @@ The signer set has no timelock or separate key for raising limits; options are p
 On Xitcoin (`RouteConfig`, all amounts in `axtc`):
 
 - `max_transfer_amount`: maximum amount of one inbound mint or one outbound burn;
-- `daily_limit`: one bucket per route per UTC day of block time, shared by inbound mints and outbound burns;
+- `daily_limit`: per route and per UTC day of block time, inbound mints and outbound burns each have their own bucket, each limited by `daily_limit` (so up to `daily_limit` can be minted and up to `daily_limit` burned on one day). Transfers in one direction therefore never consume the other direction's limit: before the `xitcoin-bridge-hardening-v3` upgrade one bucket was shared, and anyone with enough capital could exhaust it every day and block the other direction. The inbound bucket is store key `0x03 || sha256(route_id) || day`, the outbound bucket `0x0d || sha256(route_id) || day`; genesis exports them as `daily_usage` and `outbound_daily_usage`. A genesis exported before the upgrade has only `daily_usage`, which then counted both directions; it is imported as the inbound usage and, when `outbound_daily_usage` is absent, also as the outbound usage of the same day (as the store migration does). The upgrade's migration (x/bridge consensus version 1 to 2) keeps the shared bucket as the inbound usage and copies the bucket of the upgrade day into the outbound bucket, so on that day each direction starts from the combined usage and none can exceed its limit;
 - `max_outstanding_amount`: an inbound mint is rejected if `outstanding_amount` would exceed it;
 - the XTC maximum supply, enforced on every mint;
 - an outbound burn cannot exceed `outstanding_amount`;
@@ -93,7 +94,7 @@ vault balance      = outstanding_amount + deposits not yet minted
                      + burns not yet released + direct transfers to the vault
 ```
 
-Genesis XTC is backed by the Cronos bootstrap reserve that `CronosBootstrapEscrow` moves into the vault on activation. The mainnet genesis must therefore set `bridge.outstanding_amount` exactly to the bootstrap amount; with `0`, genesis holders could never bridge out because every outbound burn is capped by `outstanding_amount`. `scripts/verify-xitcoin-mainnet-genesis.py` enforces this, together with a paused, disabled route whose `source_chain_id` is `25`, `max_outstanding_amount >= bootstrap`, no pre-processed deposits, transfer records or daily usage, signer set version 1 and zero nonces.
+Genesis XTC is backed by the Cronos bootstrap reserve that `CronosBootstrapEscrow` moves into the vault on activation. The mainnet genesis must therefore set `bridge.outstanding_amount` exactly to the bootstrap amount; with `0`, genesis holders could never bridge out because every outbound burn is capped by `outstanding_amount`. `scripts/verify-xitcoin-mainnet-genesis.py` enforces this, together with a paused, disabled route whose `source_chain_id` is `25`, `max_outstanding_amount >= bootstrap`, no pre-processed deposits, transfer records or daily usage, signer set version 1, zero nonces, and the Cronos endpoints `cronos_asset` (the Cronos XTC contract) and `cronos_vault` (the mainnet vault).
 
 The escrow's rule that the network stays private until activation is an operational procedure. Neither the chain nor any contract enforces it. The escrow has a permissionless refund after a long timeout in the version prepared for future deployment (see the `contracts` repository).
 
@@ -110,7 +111,8 @@ Typed gRPC queries (`proto/cosmos/evm/bridge/v1/query.proto`), each with a gRPC-
 | `Params` | `/xitcoin/bridge/v1/params` | `params` | authority, native denom, maximum supply, 2-of-3 policy, chain ID and the three signing domains |
 | `Route` | `/xitcoin/bridge/v1/routes/{route_id}` | `route-config ROUTE_ID` | configuration, `paused`, `signer_set_version`, control and outbound nonces; `route_id` is the stored ID (on `xitcoin-testnet-v2-1` the Cronos bytes32 `0x21121c16…5cd9`), anything else is 404 |
 | `Outstanding` | `/xitcoin/bridge/v1/outstanding` | `outstanding` | `outstanding_amount`, `max_outstanding_amount`, `remaining_amount` |
-| `DailyUsage` | `/xitcoin/bridge/v1/daily_usage` | `daily-usage` | usage of the daily limit on the UTC day of the queried block (`utc_day`, `utc_date`, `used_amount`, `remaining_amount`) |
+| `DailyUsage` | `/xitcoin/bridge/v1/daily_usage` | `daily-usage` | inbound (mint) usage of the daily limit on the UTC day of the queried block (`utc_day`, `utc_date`, `used_amount`, `remaining_amount`). The fields are unchanged; before `xitcoin-bridge-hardening-v3` `used_amount` was the sum of mints and burns |
+| `OutboundDailyUsage` | `/xitcoin/bridge/v1/outbound_daily_usage` | `outbound-daily-usage` | outbound (burn) usage of the daily limit, same response fields as `DailyUsage` |
 | `Attestation` | `/xitcoin/bridge/v1/attestations/{attestation_id}` | `attestation ATTESTATION_ID` | `status` and, when processed, the record described below |
 | `SourceDeposit` | `/xitcoin/bridge/v1/source_deposits/{source_chain_id}/{source_ref}` | `source-deposit SOURCE_CHAIN_ID SOURCE_REF` | the `Attestation` answer for the replay key of a Cronos `depositId` |
 | `OutboundTransfer` | `/xitcoin/bridge/v1/outbound_transfers/{request_id}` | `outbound-transfer REQUEST_ID` | the burn: sender, EIP-55 destination, amount, nonce, `height`, `tx_hash`; 404 if none is recorded (see below: a 404 does not prove that nothing was burned) |
@@ -210,7 +212,7 @@ IDs are accepted as 32 hexadecimal bytes with or without `0x`, in any case, and 
 }
 ```
 
-`GET /xitcoin/bridge/v1/daily_usage` (the bucket of the next block can be a later UTC day):
+`GET /xitcoin/bridge/v1/daily_usage` (inbound mints; the bucket of the next block can be a later UTC day; `/xitcoin/bridge/v1/outbound_daily_usage` answers in the same format for burns):
 
 ```json
 {
@@ -284,17 +286,17 @@ store value). An invalid account address is the SDK's
 | 4 | `ErrNonCanonicalAmount` | amount is not a canonical positive decimal | fix the request |
 | 5 | `ErrAmountOutOfRange` | amount exceeds 2^256-1 | fix the request |
 | 6 | `ErrInvalidAttestation` | invalid direction, source reference, nonce, destination or deadline | fix the request |
-| 7 | `ErrInvalidCronosDestination` | outbound destination is not an address the Cronos vault releases to | fix the request |
+| 7 | `ErrInvalidCronosDestination` | outbound destination is not an address the Cronos vault releases to (zero, `0x…dEaD`, the Cronos bridge vault or the Cronos XTC token contract) | fix the request |
 | 8 | `ErrInvalidXitcoinDestination` | inbound destination is not a Xitcoin account address | fix the request |
 | 9 | `ErrInvalidChainID` | chain ID is empty, too long, has a forbidden character or is not a canonical EVM chain ID | fix the request |
 | 10 | `ErrInvalidRouteConfig` | route configuration (signers, guardian, limits) is invalid. A stored route that fails validation makes every route transaction fail with the code of the failing field (3, 9 or 10) | fix the request, or the route needs repair |
 | 11 | `ErrInvalidControlAction` | control action, payload hash, nonce or validity window is invalid | fix the request |
-| 12 | `ErrInvalidGuardianPause` | guardian pause nonce or expiry is invalid | fix the request |
+| 12 | `ErrInvalidGuardianPause` | guardian pause nonce or expiry is invalid, or the expiry is more than 24 hours after the block time | fix the request, or submit it later |
 | 13 | `ErrInvalidSignature` | an approval or control signature is malformed (length, recovery ID, values) | re-sign |
 | 14 | `ErrInvalidApprovals` | wrong number of approvals, an approval not from a configured signer (or the guardian), or a duplicate approval | collect valid approvals |
 | 15 | `ErrRouteDisabled` | no route is configured, or it is disabled | wait for the route |
 | 16 | `ErrRoutePaused` | the route is paused | wait for the resume |
-| 17 | `ErrRouteAlreadyPaused` | the route is already paused | none |
+| 17 | `ErrRouteAlreadyPaused` | the route is already paused. No longer returned by `MsgEmergencyPauseRoute`, which succeeds as a no-op (`already_paused = true`) | none |
 | 18 | `ErrRouteNotPaused` | resume of a route that is not paused | none |
 | 19 | `ErrRouteAlreadyInitialized` | a route is already configured | none |
 | 20 | `ErrAttestationRouteMismatch` | route ID differs from the configured route | fix the request |
@@ -305,7 +307,7 @@ store value). An invalid account address is the SDK's
 | 25 | `ErrSettlementDirection` | the attestation is not an inbound Cronos transfer | fix the request |
 | 26 | `ErrBlockedDestination` | the destination is a blocked module account | fix the request |
 | 27 | `ErrTransferLimitExceeded` | amount above `max_transfer_amount` | split or wait for a limit change |
-| 28 | `ErrDailyLimitExceeded` | amount above what remains of `daily_limit` today (UTC) | retry the next UTC day |
+| 28 | `ErrDailyLimitExceeded` | amount above what remains of `daily_limit` today (UTC) in the transfer's direction | retry the next UTC day |
 | 29 | `ErrOutstandingLimitExceeded` | mint above `max_outstanding_amount` | wait for burns or a limit change |
 | 30 | `ErrInsufficientOutstanding` | burn above the outstanding bridged amount | lower the amount |
 | 31 | `ErrMaximumSupplyExceeded` | mint above the XTC maximum supply | report |
@@ -325,6 +327,19 @@ The properties above are checked by Go native fuzz targets in `x/bridge/types/fu
 ## Route configuration fields
 
 `source_chain_id` is the EVM chain ID of the Cronos network feeding the route. It is stored explicitly at initialization: genesis may set it; `MsgInitializeRouteConfig` derives it from the Xitcoin chain ID (`25` for `xitcoin`, `338` otherwise). `update_route_config` preserves it. A configuration stored before this field existed uses the same derivation.
+
+## Cronos endpoints
+
+`CronosBridgeVault.release` reverts when the recipient is the vault itself (it checks the exact balance change of the recipient), and a release to the Cronos XTC token contract would lock the XTC in that contract for good. A burn to either address could therefore never be released. The module refuses both as outbound destinations, in any letter case, before it consumes a limit or burns anything (`ErrInvalidCronosDestination`, code 7).
+
+The two addresses (`types.CronosEndpoints`) are stored at bridge store key `0x0e` (JSON `{"vault":…,"asset":…}`) and exported in genesis as `cronos_vault` and `cronos_asset`. Each is optional, must be an exactly spelled EVM address other than zero and `0x…dEaD`, and the two must differ. They are deliberately not part of `RouteConfig`: the `update_route_config` payload hash is the SHA-256 of the JSON route configuration, and adding a field there would change what the signers approve and break signing tools and approvals prepared for the current format. No message can change them; they are set by genesis or by a chain upgrade (a redeployed vault needs a chain upgrade anyway, since the relayer and signers pin the vault too).
+
+- `xitcoin-testnet-v2-1`: the `xitcoin-bridge-hardening-v3` upgrade stores the Cronos Testnet deployment (`contracts` repository, `deployments/cronos-testnet.json`): vault `0x1c94273C0b199b139D82da3786C9eCbE189D5919`, tXTC token `0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c`, only if the stored route is `0x21121c16…5cd9` fed by Cronos chain `338` and no endpoints are stored yet.
+- Mainnet: the genesis must set `cronos_asset` to the Cronos XTC contract `0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991` and `cronos_vault` to the mainnet vault, so the vault must be deployed before the genesis is finalized. `scripts/verify-xitcoin-mainnet-genesis.py` rejects a genesis without them, with another asset, or with a vault that is malformed, zero, `0x…dEaD` or equal to the asset.
+
+## Upgrade notes (xitcoin-bridge-hardening-v3, state-breaking)
+
+Separate daily buckets per direction, refused Cronos endpoints, bounded and replay-safe guardian pauses, and a guardian pause that no longer depends on the full configuration validation. No signed format changes. x/bridge consensus version 1 to 2; see [the migration note](migrations/xitcoin-bridge-hardening-v3.md) for the store migration, the testnet endpoints and the client changes.
 
 ## Upgrade notes (v1 to v2, state-breaking)
 

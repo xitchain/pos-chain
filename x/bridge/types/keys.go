@@ -13,7 +13,10 @@ var (
 	KeyProcessedAttestationPrefix = []byte{0x01}
 	// KeyRouteConfig holds the JSON-encoded RouteConfig.
 	KeyRouteConfig = []byte{0x02}
-	// 0x03 is the per-route daily usage prefix (keeper).
+	// KeyInboundDailyUsagePrefix || sha256(route ID) || big-endian UTC day
+	// holds the inbound (mint) usage of the daily limit. Before the
+	// xitcoin-bridge-hardening-v3 upgrade it counted mints and burns together.
+	KeyInboundDailyUsagePrefix = []byte{0x03}
 	// 0x04 held v1 processed control-action IDs; v2 uses KeyControlNonce.
 	// KeyRouteState holds the JSON-encoded route state ({"paused":bool}).
 	KeyRouteState = []byte{0x05}
@@ -32,6 +35,13 @@ var (
 	// KeySignerSetVersion holds the version of the configured bridge signer
 	// set (8 bytes, big-endian).
 	KeySignerSetVersion = []byte{0x0c}
+	// KeyOutboundDailyUsagePrefix || sha256(route ID) || big-endian UTC day
+	// holds the outbound (burn) usage of the daily limit, from the
+	// xitcoin-bridge-hardening-v3 upgrade.
+	KeyOutboundDailyUsagePrefix = []byte{0x0d}
+	// KeyCronosEndpoints holds the JSON-encoded CronosEndpoints (the Cronos
+	// vault and XTC token addresses refused as outbound destinations).
+	KeyCronosEndpoints = []byte{0x0e}
 )
 
 // AttestationRecordKey returns the store key of the record of an attestation.

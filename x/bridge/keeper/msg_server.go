@@ -62,7 +62,8 @@ func (s msgServer) InitializeRouteConfig(goCtx context.Context, req *types.MsgIn
 }
 
 // EmergencyPauseRoute applies a guardian-signed pause and changes no other
-// route configuration or asset state.
+// route configuration or asset state. On a route that is already paused it
+// succeeds, consumes the pause ID and reports already_paused=true.
 func (s msgServer) EmergencyPauseRoute(goCtx context.Context, req *types.MsgEmergencyPauseRoute) (*types.MsgEmergencyPauseRouteResponse, error) {
 	if req == nil {
 		return nil, errorsmod.Wrap(types.ErrEmptyRequest, "emergency pause")
@@ -71,17 +72,24 @@ func (s msgServer) EmergencyPauseRoute(goCtx context.Context, req *types.MsgEmer
 		return nil, err
 	}
 	ctx := sdk.UnwrapSDKContext(goCtx)
-	config, found, err := s.keeper.GetRouteConfig(ctx)
+	// The stored configuration is read without its full validation: a pause
+	// needs only the route ID and the guardian (see PauseRoute), and must
+	// stay possible when another field fails a stricter rule.
+	config, found, err := s.keeper.unvalidatedRouteConfig(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		return nil, ErrRouteDisabled
 	}
-	if err := s.keeper.PauseRoute(ctx, config, req.Action(), req.GuardianSignature); err != nil {
+	alreadyPaused, err := s.keeper.pauseRoute(ctx, config, req.Action(), req.GuardianSignature)
+	if err != nil {
 		return nil, err
 	}
-	ctx.EventManager().EmitEvent(sdk.NewEvent("bridge_route_paused", sdk.NewAttribute("route_id", config.RouteID), sdk.NewAttribute("nonce", fmt.Sprintf("%d", req.Nonce))))
+	ctx.EventManager().EmitEvent(sdk.NewEvent("bridge_route_paused",
+		sdk.NewAttribute("route_id", config.RouteID),
+		sdk.NewAttribute("nonce", fmt.Sprintf("%d", req.Nonce)),
+		sdk.NewAttribute("already_paused", fmt.Sprintf("%t", alreadyPaused))))
 	return &types.MsgEmergencyPauseRouteResponse{}, nil
 }
 

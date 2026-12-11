@@ -186,6 +186,8 @@ func (app EVMD) RegisterUpgradeHandlers() {
 
 	app.UpgradeKeeper.SetUpgradeHandler(SDKv055UpgradeName, app.sdkV055Handler)
 
+	app.UpgradeKeeper.SetUpgradeHandler(BridgeHardeningV3UpgradeName, app.bridgeHardeningV3Handler)
+
 	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
 	if err != nil {
 		panic(err)

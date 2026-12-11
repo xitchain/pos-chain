@@ -305,9 +305,18 @@ func TestRouteOutstandingAndDailyUsageQueries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usage.RouteId != liveRouteID || usage.UtcDay != 20833 || usage.UtcDate != "2027-01-15" || usage.UsedAmount != "85" ||
-		usage.DailyLimit != "150" || usage.RemainingAmount != "65" || usage.BlockTimeUnix != queryBlockUnix || usage.Height != queryHeight {
+	// The mint of 60 and the burn of 25 are counted in separate buckets.
+	if usage.RouteId != liveRouteID || usage.UtcDay != 20833 || usage.UtcDate != "2027-01-15" || usage.UsedAmount != "60" ||
+		usage.DailyLimit != "150" || usage.RemainingAmount != "90" || usage.BlockTimeUnix != queryBlockUnix || usage.Height != queryHeight {
 		t.Fatalf("unexpected daily usage response: %+v", usage)
+	}
+	outboundUsage, err := f.server.OutboundDailyUsage(f.ctx, &types.QueryOutboundDailyUsageRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outboundUsage.RouteId != liveRouteID || outboundUsage.UtcDay != 20833 || outboundUsage.UtcDate != "2027-01-15" || outboundUsage.UsedAmount != "25" ||
+		outboundUsage.DailyLimit != "150" || outboundUsage.RemainingAmount != "125" || outboundUsage.BlockTimeUnix != queryBlockUnix || outboundUsage.Height != queryHeight {
+		t.Fatalf("unexpected outbound daily usage response: %+v", outboundUsage)
 	}
 
 	// The next UTC day starts a new bucket.
@@ -473,8 +482,11 @@ func TestGenesisRoundTripKeepsRecordsAndDailyUsage(t *testing.T) {
 	if err := exported.Validate(); err != nil {
 		t.Fatalf("exported genesis is invalid: %v", err)
 	}
-	if exported.DailyUsage == nil || *exported.DailyUsage != (types.DailyUsage{UTCDay: 20833, Amount: "85"}) {
+	if exported.DailyUsage == nil || *exported.DailyUsage != (types.DailyUsage{UTCDay: 20833, Amount: "60"}) {
 		t.Fatalf("exported daily usage = %+v", exported.DailyUsage)
+	}
+	if exported.OutboundDailyUsage == nil || *exported.OutboundDailyUsage != (types.DailyUsage{UTCDay: 20833, Amount: "25"}) {
+		t.Fatalf("exported outbound daily usage = %+v", exported.OutboundDailyUsage)
 	}
 	if exported.SignerSetVersion != 1 || len(exported.AttestationRecords) != 1 || len(exported.OutboundTransfers) != 1 || exported.OutboundNonce != 1 {
 		t.Fatalf("unexpected exported genesis: %+v", exported)
@@ -507,11 +519,14 @@ func TestGenesisRoundTripKeepsRecordsAndDailyUsage(t *testing.T) {
 	if string(reexported) != string(encoded) {
 		t.Fatalf("genesis round trip changed the state:\n%s\n%s", encoded, reexported)
 	}
-	if err := k.CheckAndRecordLimits(ctx, f.config, "70"); err != ErrDailyLimitExceeded {
+	if err := k.CheckAndRecordLimits(ctx, f.config, "91"); err != ErrDailyLimitExceeded {
 		t.Fatalf("daily usage was reset by the import: %v", err)
 	}
-	if err := k.CheckAndRecordLimits(ctx, f.config, "65"); err != nil {
+	if err := k.CheckAndRecordLimits(ctx, f.config, "90"); err != nil {
 		t.Fatalf("remaining daily capacity rejected: %v", err)
+	}
+	if got := k.OutboundDailyUsage(ctx, f.config.RouteID).String(); got != "25" {
+		t.Fatalf("outbound daily usage after the import = %s", got)
 	}
 
 	server := NewQueryServer(k)
@@ -533,7 +548,7 @@ func TestGenesisRoundTripKeepsRecordsAndDailyUsage(t *testing.T) {
 
 func TestExportGenesisSkipsEmptyDailyUsage(t *testing.T) {
 	f := newQueryFixture(t)
-	if exported := f.keeper.ExportGenesis(f.ctx); exported.DailyUsage != nil || exported.SignerSetVersion != 1 {
+	if exported := f.keeper.ExportGenesis(f.ctx); exported.DailyUsage != nil || exported.OutboundDailyUsage != nil || exported.SignerSetVersion != 1 {
 		t.Fatalf("unexpected export without transfers: %+v", exported)
 	}
 }

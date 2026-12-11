@@ -98,7 +98,7 @@ func TestExportAfterSignerRotationKeepsEarlierRecordsImportable(t *testing.T) {
 // exporting chain would have.
 func TestExportAfterLoweringTheDailyLimitKeepsTheExactUsage(t *testing.T) {
 	f := newQueryFixture(t)
-	f.settle(t) // 85 used of 150
+	f.settle(t) // 60 minted and 25 burned, each of a daily limit of 150
 	lowered := f.config
 	lowered.DailyLimit = "50"
 	action, signatures := signedConfigActionWithNonce(t, f.config, lowered, f.keys[:2], 1)
@@ -106,8 +106,8 @@ func TestExportAfterLoweringTheDailyLimitKeepsTheExactUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	exported := requireExportImportable(t, f)
-	if exported.DailyUsage == nil || exported.DailyUsage.Amount != "85" {
-		t.Fatalf("exported daily usage = %+v", exported.DailyUsage)
+	if exported.DailyUsage == nil || exported.DailyUsage.Amount != "60" || exported.OutboundDailyUsage == nil || exported.OutboundDailyUsage.Amount != "25" {
+		t.Fatalf("exported daily usage = %+v, outbound %+v", exported.DailyUsage, exported.OutboundDailyUsage)
 	}
 
 	encoded, err := json.Marshal(exported)
@@ -124,10 +124,10 @@ func TestExportAfterLoweringTheDailyLimitKeepsTheExactUsage(t *testing.T) {
 	k.InitGenesis(ctx, imported)
 	raised := lowered
 	raised.DailyLimit, raised.MaxTransferAmount = "200", "200"
-	if err := k.CheckAndRecordLimits(ctx, raised, "116"); err != ErrDailyLimitExceeded {
+	if err := k.CheckAndRecordLimits(ctx, raised, "141"); err != ErrDailyLimitExceeded {
 		t.Fatalf("import forgot part of the day's usage: %v", err)
 	}
-	if err := k.CheckAndRecordLimits(ctx, raised, "115"); err != nil {
+	if err := k.CheckAndRecordLimits(ctx, raised, "140"); err != nil {
 		t.Fatalf("remaining capacity after the raise rejected: %v", err)
 	}
 }

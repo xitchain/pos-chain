@@ -17,7 +17,7 @@ var (
 	ErrNonCanonicalAmount        = errorsmod.Register(ModuleName, 4, "amount must be a canonical positive decimal integer in atomic units")
 	ErrAmountOutOfRange          = errorsmod.Register(ModuleName, 5, "amount exceeds the 256-bit range")
 	ErrInvalidAttestation        = errorsmod.Register(ModuleName, 6, "invalid bridge attestation")
-	ErrInvalidCronosDestination  = errorsmod.Register(ModuleName, 7, "invalid Cronos destination: the vault cannot release to the zero or dead address")
+	ErrInvalidCronosDestination  = errorsmod.Register(ModuleName, 7, "invalid Cronos destination: the vault cannot pay this address")
 	ErrInvalidXitcoinDestination = errorsmod.Register(ModuleName, 8, "invalid Xitcoin destination")
 	ErrInvalidChainID            = errorsmod.Register(ModuleName, 9, "invalid bridge chain ID")
 	ErrInvalidRouteConfig        = errorsmod.Register(ModuleName, 10, "invalid bridge route configuration")
