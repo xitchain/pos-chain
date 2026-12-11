@@ -51,7 +51,8 @@ type MsgClient interface {
 	// authority can sign it.
 	UpdateFeeParams(ctx context.Context, in *MsgUpdateFeeParams, opts ...grpc.CallOption) (*MsgUpdateFeeParamsResponse, error)
 	// CollectOutboundFees pays the matured outbound commissions held by the
-	// module to their fee collectors. Anyone can submit it.
+	// module to the current fee collector. Anyone can submit it; it is the
+	// only way they are paid.
 	CollectOutboundFees(ctx context.Context, in *MsgCollectOutboundFees, opts ...grpc.CallOption) (*MsgCollectOutboundFeesResponse, error)
 }
 
@@ -165,7 +166,8 @@ type MsgServer interface {
 	// authority can sign it.
 	UpdateFeeParams(context.Context, *MsgUpdateFeeParams) (*MsgUpdateFeeParamsResponse, error)
 	// CollectOutboundFees pays the matured outbound commissions held by the
-	// module to their fee collectors. Anyone can submit it.
+	// module to the current fee collector. Anyone can submit it; it is the
+	// only way they are paid.
 	CollectOutboundFees(context.Context, *MsgCollectOutboundFees) (*MsgCollectOutboundFeesResponse, error)
 	mustEmbedUnimplementedMsgServer()
 }

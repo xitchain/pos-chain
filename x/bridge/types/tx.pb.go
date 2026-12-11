@@ -954,8 +954,8 @@ func (m *MsgUpdateFeeParamsResponse) XXX_DiscardUnknown() {
 
 var xxx_messageInfo_MsgUpdateFeeParamsResponse proto.InternalMessageInfo
 
-// MsgCollectOutboundFees pays up to 100 matured outbound commissions to
-// their collectors. The submitter only pays the transaction fee.
+// MsgCollectOutboundFees pays up to 100 matured outbound commissions to the
+// current fee collector. The submitter only pays the transaction fee.
 type MsgCollectOutboundFees struct {
 	Submitter string `protobuf:"bytes,1,opt,name=submitter,proto3" json:"submitter,omitempty"`
 }
@@ -1181,7 +1181,8 @@ type MsgClient interface {
 	// authority can sign it.
 	UpdateFeeParams(ctx context.Context, in *MsgUpdateFeeParams, opts ...grpc.CallOption) (*MsgUpdateFeeParamsResponse, error)
 	// CollectOutboundFees pays the matured outbound commissions held by the
-	// module to their fee collectors. Anyone can submit it.
+	// module to the current fee collector. Anyone can submit it; it is the
+	// only way they are paid.
 	CollectOutboundFees(ctx context.Context, in *MsgCollectOutboundFees, opts ...grpc.CallOption) (*MsgCollectOutboundFeesResponse, error)
 }
 
@@ -1283,7 +1284,8 @@ type MsgServer interface {
 	// authority can sign it.
 	UpdateFeeParams(context.Context, *MsgUpdateFeeParams) (*MsgUpdateFeeParamsResponse, error)
 	// CollectOutboundFees pays the matured outbound commissions held by the
-	// module to their fee collectors. Anyone can submit it.
+	// module to the current fee collector. Anyone can submit it; it is the
+	// only way they are paid.
 	CollectOutboundFees(context.Context, *MsgCollectOutboundFees) (*MsgCollectOutboundFeesResponse, error)
 }
 

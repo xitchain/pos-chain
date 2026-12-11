@@ -34,7 +34,8 @@ service Msg {
   rpc UpdateFeeParams(MsgUpdateFeeParams) returns (MsgUpdateFeeParamsResponse);
 
   // CollectOutboundFees pays the matured outbound commissions held by the
-  // module to their fee collectors. Anyone can submit it.
+  // module to the current fee collector. Anyone can submit it; it is the
+  // only way they are paid.
   rpc CollectOutboundFees(MsgCollectOutboundFees) returns (MsgCollectOutboundFeesResponse);
 }
 
@@ -159,8 +160,8 @@ message MsgUpdateFeeParams {
 
 message MsgUpdateFeeParamsResponse {}
 
-// MsgCollectOutboundFees pays up to 100 matured outbound commissions to
-// their collectors. The submitter only pays the transaction fee.
+// MsgCollectOutboundFees pays up to 100 matured outbound commissions to the
+// current fee collector. The submitter only pays the transaction fee.
 message MsgCollectOutboundFees {
   option (cosmos.msg.v1.signer) = "submitter";
   option (amino.name) = "xitcoin/bridge/MsgCollectOutboundFees";

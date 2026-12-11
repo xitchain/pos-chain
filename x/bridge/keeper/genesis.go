@@ -21,6 +21,10 @@ func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
 			panic(err)
 		}
 	}
+	// The bank genesis is imported first (genesis module order).
+	if err := k.validateHeldFees(ctx); err != nil {
+		panic(err)
+	}
 	if state.RouteConfig != nil {
 		config := *state.RouteConfig
 		if config.SourceChainID == "" {

@@ -219,8 +219,11 @@ func (h *bridgeHarness) setFees(step int, variant byte) {
 		if got := new(big.Int).Sub(h.balance(h.collector), collected); got.Cmp(bigOf(response.Amount)) != 0 || !escrowed.Sub(left).Equal(sdkmath.NewIntFromBigInt(got)) {
 			h.t.Fatalf("step %d: collection paid %s, response %+v", step, got, response)
 		}
+		params, _ := h.keeper.GetFeeParams(h.ctx)
 		for _, escrow := range mustEscrows(h) {
-			if escrow.MaturesUnix <= h.now() && response.Count < 100 {
+			// Without a collector nothing is paid; with one, every matured
+			// commission is (the module always holds them in this model).
+			if params.FeeCollector != "" && escrow.MaturesUnix <= h.now() && response.Count < 100 {
 				h.t.Fatalf("step %d: matured commission %+v left held", step, escrow)
 			}
 		}

@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"errors"
+	"fmt"
 	"math/big"
 	"strings"
 	"testing"
@@ -320,6 +321,16 @@ func TestQuoteQuery(t *testing.T) {
 	}
 }
 
+func (h *bridgeHarness) collect(t *testing.T) (*types.MsgCollectOutboundFeesResponse, sdk.Context) {
+	t.Helper()
+	ctx := h.ctx.WithEventManager(sdk.NewEventManager())
+	response, err := h.server.CollectOutboundFees(ctx, &types.MsgCollectOutboundFees{Submitter: h.users[2].String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response, ctx
+}
+
 func TestOutboundCommissionIsHeldUntilItMatures(t *testing.T) {
 	h := newBridgeHarness(t)
 	h.mint(t, 0, "300")
@@ -332,42 +343,105 @@ func TestOutboundCommissionIsHeldUntilItMatures(t *testing.T) {
 	}
 	escrows := mustEscrows(h)
 	if len(escrows) != 1 || escrows[0].RequestId != "0x"+response.RequestId || escrows[0].Fee != "3" ||
-		escrows[0].FeeCollector != h.collector.String() || escrows[0].MaturesUnix != start+types.OutboundFeeHoldSeconds {
+		escrows[0].MaturesUnix != start+types.OutboundFeeHoldSeconds {
 		t.Fatalf("held commissions %+v", escrows)
-	}
-	// A later change of collector does not redirect a held commission.
-	other := h.users[1]
-	if _, err := h.server.UpdateFeeParams(h.ctx, &types.MsgUpdateFeeParams{Authority: h.authority, FeeBps: 100, MinOutboundFee: "3", FeeCollector: other.String()}); err != nil {
-		t.Fatal(err)
-	}
-	otherBalance := h.balance(other)
-	collect := func() *types.MsgCollectOutboundFeesResponse {
-		t.Helper()
-		response, err := h.server.CollectOutboundFees(h.ctx, &types.MsgCollectOutboundFees{Submitter: h.users[2].String()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return response
 	}
 	// One second before maturity: nothing is paid.
 	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds-1, 0).UTC())
-	if r := collect(); r.Count != 0 || r.Amount != "0" || h.balance(h.collector).Sign() != 0 || h.balance(module).Int64() != 3 {
+	if r, _ := h.collect(t); r.Count != 0 || r.Amount != "0" || h.balance(h.collector).Sign() != 0 || h.balance(module).Int64() != 3 {
 		t.Fatalf("paid before maturity: %+v", r)
 	}
-	// At maturity anyone can have it paid, to the collector of the transfer.
+	// At maturity anyone can have it paid.
 	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds, 0).UTC())
-	if r := collect(); r.Count != 1 || r.Amount != "3" {
+	r, ctx := h.collect(t)
+	if r.Count != 1 || r.Amount != "3" || lastEvent(t, ctx, "bridge_outbound_fee_collected")["fee_collector"] != h.collector.String() {
 		t.Fatalf("collection %+v", r)
 	}
-	if h.balance(h.collector).Int64() != 3 || h.balance(module).Sign() != 0 || h.balance(other).Cmp(otherBalance) != 0 || len(mustEscrows(h)) != 0 {
-		t.Fatal("the matured commission was not paid to the transfer's collector")
+	if h.balance(h.collector).Int64() != 3 || h.balance(module).Sign() != 0 || len(mustEscrows(h)) != 0 {
+		t.Fatal("the matured commission was not paid")
 	}
-	if r := collect(); r.Count != 0 {
+	if r, _ := h.collect(t); r.Count != 0 {
 		t.Fatalf("paid twice: %+v", r)
 	}
 }
 
-func TestMaturedCommissionsArePaidByLaterTransfers(t *testing.T) {
+// A held commission goes to the collector in force when it is paid: replacing
+// a compromised collector redirects everything still held. Without a
+// collector nothing is paid and the commissions stay held.
+func TestHeldCommissionsGoToTheCurrentCollector(t *testing.T) {
+	h := newBridgeHarness(t)
+	h.mint(t, 0, "300")
+	h.updateFees(t, 100, "3")
+	start := h.now()
+	if _, _, err := h.burn("250"); err != nil {
+		t.Fatal(err)
+	}
+	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds, 0).UTC())
+	h.updateFees(t, 0, "0") // no collector
+	if r, _ := h.collect(t); r.Count != 0 || len(mustEscrows(h)) != 1 {
+		t.Fatalf("paid without a collector: %+v", r)
+	}
+	replacement := h.users[1]
+	before := h.balance(replacement)
+	if _, err := h.server.UpdateFeeParams(h.ctx, &types.MsgUpdateFeeParams{Authority: h.authority, FeeBps: 100, MinOutboundFee: "3", FeeCollector: replacement.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := h.collect(t); r.Count != 1 {
+		t.Fatalf("collection %+v", r)
+	}
+	if got := new(big.Int).Sub(h.balance(replacement), before); got.Int64() != 3 || h.balance(h.collector).Sign() != 0 {
+		t.Fatalf("the replacement collector received %s", got)
+	}
+}
+
+// A payout that fails is deferred and reported; it never blocks the others.
+func TestFailedPayoutDoesNotBlockTheOthers(t *testing.T) {
+	h := newBridgeHarness(t)
+	h.mint(t, 0, "300")
+	h.mint(t, 1, "300")
+	h.updateFees(t, 100, "5")
+	start := h.now()
+	if _, _, err := h.burn("250"); err != nil { // fee 5, held first
+		t.Fatal(err)
+	}
+	h.updateFees(t, 100, "3")
+	if _, _, err := h.burn("100"); err != nil { // fee 3
+		t.Fatal(err)
+	}
+	// The module account loses 4 of the 8 held: only the 3 can be paid.
+	module := authtypes.NewModuleAddress(types.ModuleName)
+	if err := h.bank.SendCoinsFromModuleToAccount(h.ctx, types.ModuleName, h.users[2], sdk.NewCoins(sdk.NewInt64Coin(harnessDenom, 4))); err != nil {
+		t.Fatal(err)
+	}
+	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds, 0).UTC())
+	r, ctx := h.collect(t)
+	if r.Count != 1 || r.Amount != "3" || h.balance(h.collector).Int64() != 3 {
+		t.Fatalf("collection %+v, collector %s", r, h.balance(h.collector))
+	}
+	failed := lastEvent(t, ctx, "bridge_outbound_fee_payout_failed")
+	retry := start + types.OutboundFeeHoldSeconds + feePayoutRetrySeconds
+	if failed["fee"] != "5" || failed["retry_unix"] != fmt.Sprintf("%d", retry) {
+		t.Fatalf("failure event %v", failed)
+	}
+	if escrows := mustEscrows(h); len(escrows) != 1 || escrows[0].Fee != "5" || escrows[0].MaturesUnix != retry {
+		t.Fatalf("held %+v", escrows)
+	}
+	// Restored and a day later, it is paid.
+	if err := h.bank.SendCoinsFromAccountToModule(h.ctx, h.users[2], types.ModuleName, sdk.NewCoins(sdk.NewInt64Coin(harnessDenom, 4))); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := h.collect(t); r.Count != 0 {
+		t.Fatalf("retried before the deferral: %+v", r)
+	}
+	h.ctx = h.ctx.WithBlockTime(time.Unix(retry, 0).UTC())
+	if r, _ := h.collect(t); r.Count != 1 || h.balance(h.collector).Int64() != 8 || h.balance(module).Sign() != 0 {
+		t.Fatalf("retry %+v", r)
+	}
+}
+
+// Bridge transfers never pay held commissions: only MsgCollectOutboundFees
+// does, so users never pay gas for it.
+func TestTransfersDoNotPayHeldCommissions(t *testing.T) {
 	h := newBridgeHarness(t)
 	h.mint(t, 0, "300")
 	h.updateFees(t, 100, "3")
@@ -375,11 +449,13 @@ func TestMaturedCommissionsArePaidByLaterTransfers(t *testing.T) {
 	if _, _, err := h.burn("100"); err != nil {
 		t.Fatal(err)
 	}
-	// A week later an inbound transfer pays the matured commission on its way.
 	h.ctx = h.ctx.WithBlockTime(time.Unix(start+types.OutboundFeeHoldSeconds+60, 0).UTC())
 	h.mint(t, 1, "100")
-	// Inbound 1 % of 100 = 1, plus the matured outbound 3.
-	if got := h.balance(h.collector).Int64(); got != 4 || len(mustEscrows(h)) != 0 {
+	if _, _, err := h.burn("100"); err != nil {
+		t.Fatal(err)
+	}
+	// Only the inbound 1 % of 100 reached the collector.
+	if got := h.balance(h.collector).Int64(); got != 1 || len(mustEscrows(h)) != 2 {
 		t.Fatalf("collector holds %d, held %d", got, len(mustEscrows(h)))
 	}
 }
@@ -401,11 +477,24 @@ func TestHeldCommissionsSurviveGenesisExport(t *testing.T) {
 		t.Fatal("a duplicate held commission was accepted")
 	}
 	broken := genesis
-	broken.OutboundFeeEscrows = []types.OutboundFeeEscrow{{RequestId: genesis.OutboundFeeEscrows[0].RequestId, Fee: "0", FeeCollector: h.collector.String(), MaturesUnix: 1}}
+	broken.OutboundFeeEscrows = []types.OutboundFeeEscrow{{RequestId: genesis.OutboundFeeEscrows[0].RequestId, Fee: "0", MaturesUnix: 1}}
 	if broken.Validate() == nil {
 		t.Fatal("a zero held commission was accepted")
 	}
+	// The module account must hold at least the held commissions.
+	unfunded := newBridgeHarness(t)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("held commissions without the funds were imported")
+			}
+		}()
+		unfunded.keeper.InitGenesis(unfunded.ctx, genesis)
+	}()
 	imported := newBridgeHarness(t)
+	if err := imported.bank.MintCoins(imported.ctx, types.ModuleName, sdk.NewCoins(sdk.NewInt64Coin(harnessDenom, 3))); err != nil {
+		t.Fatal(err)
+	}
 	imported.keeper.InitGenesis(imported.ctx, genesis)
 	if escrows := mustEscrows(imported); len(escrows) != 1 || escrows[0].String() != genesis.OutboundFeeEscrows[0].String() {
 		t.Fatalf("imported %+v", escrows)

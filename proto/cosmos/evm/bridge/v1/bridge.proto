@@ -78,15 +78,18 @@ message OutboundTransferRecord {
 }
 
 // OutboundFeeEscrow is the commission of one outbound transfer, held by the
-// bridge module account until matures_unix and then paid to fee_collector
-// (store key 0x10 || matures_unix || request ID). It is never burned.
+// bridge module account until matures_unix and then paid, by
+// MsgCollectOutboundFees, to the fee collector in force at that time (store
+// key 0x10 || matures_unix || request ID). It is never burned.
 message OutboundFeeEscrow {
+  reserved 3;
+  reserved "fee_collector";
+
   string request_id = 1;
   // fee is the held commission in atomic units, canonical decimal.
   string fee = 2;
-  // fee_collector is the collector in force when the transfer was made.
-  string fee_collector = 3;
-  // matures_unix is the block time of the burn plus the holding period.
+  // matures_unix is the block time of the burn plus the holding period, or
+  // a later time when a payout failed and was deferred.
   int64 matures_unix = 4;
 }
 

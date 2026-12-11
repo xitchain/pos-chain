@@ -44,6 +44,10 @@ func (*fakeBankKeeper) SendCoinsFromAccountToModule(context.Context, sdk.AccAddr
 	return nil
 }
 
+func (*fakeBankKeeper) GetBalance(_ context.Context, _ sdk.AccAddress, denom string) sdk.Coin {
+	return sdk.NewCoin(denom, sdkmath.ZeroInt())
+}
+
 func (f *fakeBankKeeper) GetSupply(_ context.Context, denom string) sdk.Coin {
 	return sdk.NewCoin(denom, f.supply)
 }

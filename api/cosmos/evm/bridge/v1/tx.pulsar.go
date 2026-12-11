@@ -10057,8 +10057,8 @@ func (*MsgUpdateFeeParamsResponse) Descriptor() ([]byte, []int) {
 	return file_cosmos_evm_bridge_v1_tx_proto_rawDescGZIP(), []int{13}
 }
 
-// MsgCollectOutboundFees pays up to 100 matured outbound commissions to
-// their collectors. The submitter only pays the transaction fee.
+// MsgCollectOutboundFees pays up to 100 matured outbound commissions to the
+// current fee collector. The submitter only pays the transaction fee.
 type MsgCollectOutboundFees struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache

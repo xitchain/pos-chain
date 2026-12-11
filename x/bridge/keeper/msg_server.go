@@ -185,9 +185,6 @@ func (s msgServer) SubmitAttestation(goCtx context.Context, req *types.MsgSubmit
 	if err != nil {
 		return nil, err
 	}
-	// Matured outbound commissions are paid on the way (bounded, never
-	// failing the transfer); see ReleaseMaturedOutboundFees.
-	s.keeper.releaseMaturedFeesQuietly(ctx)
 	quote, err := s.keeper.settleInbound(ctx, config, attestation)
 	if err != nil {
 		return nil, err
@@ -234,7 +231,6 @@ func (s msgServer) InitiateOutboundTransfer(goCtx context.Context, req *types.Ms
 	// alert), so a raw value would leave the burned XTC unreleased. amount
 	// is the net amount the Cronos vault must release; gross_amount is what
 	// the sender paid and fee the commission.
-	s.keeper.releaseMaturedFeesQuietly(ctx)
 	id, nonce, err := s.keeper.InitiateOutboundTransfer(ctx, config, sender, req.Destination, req.Amount)
 	if err != nil {
 		return nil, err
@@ -290,8 +286,10 @@ func (s msgServer) UpdateFeeParams(goCtx context.Context, req *types.MsgUpdateFe
 	return &types.MsgUpdateFeeParamsResponse{}, nil
 }
 
-// CollectOutboundFees pays up to 100 matured outbound commissions to their
-// collectors. Anyone can submit it; it moves nothing else.
+// CollectOutboundFees pays up to 100 matured outbound commissions to the
+// current fee collector. Anyone can submit it (the relayer or an operations
+// timer does); it moves nothing else. Bridge transfers never pay them, so
+// users never pay gas for it.
 func (s msgServer) CollectOutboundFees(goCtx context.Context, req *types.MsgCollectOutboundFees) (*types.MsgCollectOutboundFeesResponse, error) {
 	if req == nil {
 		return nil, errorsmod.Wrap(types.ErrEmptyRequest, "fee collection")

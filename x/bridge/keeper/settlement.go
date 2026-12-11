@@ -173,7 +173,7 @@ func (k Keeper) InitiateOutboundTransfer(ctx sdk.Context, config types.RouteConf
 	// The commission stays in the module account, held for this transfer,
 	// and is paid to the collector only after types.OutboundFeeHoldSeconds.
 	if quote.Fee.IsPositive() {
-		if err := k.escrowOutboundFee(ctx, id, quote.Fee, fees.FeeCollector); err != nil {
+		if err := k.escrowOutboundFee(ctx, id, quote.Fee); err != nil {
 			return [32]byte{}, 0, err
 		}
 	}

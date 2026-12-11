@@ -2,6 +2,7 @@ package keeper
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 
@@ -62,20 +63,22 @@ func (k Keeper) SetFeeParams(ctx sdk.Context, params types.FeeParams) error {
 	return nil
 }
 
-// maxFeeReleasesPerTransfer bounds the matured commissions a bridge
-// transfer pays out on its way; MsgCollectOutboundFees pays up to
-// maxFeeReleasesPerCollect.
+// maxFeeReleasesPerCollect bounds the commissions one MsgCollectOutboundFees
+// pays; it examines at most maxFeeScansPerCollect held entries, so entries
+// whose payout fails can never make it loop without bound.
 const (
-	maxFeeReleasesPerTransfer = 8
-	maxFeeReleasesPerCollect  = 100
+	maxFeeReleasesPerCollect = 100
+	maxFeeScansPerCollect    = 2 * maxFeeReleasesPerCollect
+	// feePayoutRetrySeconds defers a held commission whose payout failed,
+	// so it does not stay at the head of the queue and block the others.
+	feePayoutRetrySeconds int64 = 86400
 )
 
 // escrowOutboundFee records a commission the module account already holds,
-// payable to the current collector once types.OutboundFeeHoldSeconds have
-// passed.
-func (k Keeper) escrowOutboundFee(ctx sdk.Context, id [32]byte, fee sdkmath.Int, collector string) error {
+// payable once types.OutboundFeeHoldSeconds have passed.
+func (k Keeper) escrowOutboundFee(ctx sdk.Context, id [32]byte, fee sdkmath.Int) error {
 	escrow := types.OutboundFeeEscrow{
-		RequestId: types.HexID(id), Fee: fee.String(), FeeCollector: collector,
+		RequestId: types.HexID(id), Fee: fee.String(),
 		MaturesUnix: ctx.BlockTime().Unix() + types.OutboundFeeHoldSeconds,
 	}
 	return k.setOutboundFeeEscrow(ctx, escrow)
@@ -129,20 +132,37 @@ func (k Keeper) EscrowedOutboundFees(ctx sdk.Context) (sdkmath.Int, error) {
 	return total, nil
 }
 
-// ReleaseMaturedOutboundFees pays at most limit commissions whose maturity
-// is not after the block time to their collectors, and returns how many it
-// paid and their total.
+// ReleaseMaturedOutboundFees pays at most limit held commissions whose
+// maturity is not after the block time to the fee collector in force now
+// (so replacing a compromised collector redirects everything still held),
+// and returns how many it paid and their total. With no collector set it
+// pays nothing and the commissions stay held.
+//
+// A payout that fails does not stop the others: the entry is kept, deferred
+// by feePayoutRetrySeconds and reported (bridge_outbound_fee_payout_failed).
+// At most maxFeeScansPerCollect entries are examined.
 func (k Keeper) ReleaseMaturedOutboundFees(ctx sdk.Context, limit int) (int, sdkmath.Int, error) {
 	total := sdkmath.ZeroInt()
 	if k.bankKeeper == nil {
 		return 0, total, nil
+	}
+	params, err := k.GetFeeParams(ctx)
+	if err != nil {
+		return 0, total, err
+	}
+	if params.FeeCollector == "" {
+		return 0, total, nil
+	}
+	collector, err := sdk.AccAddressFromBech32(params.FeeCollector)
+	if err != nil {
+		return 0, total, err
 	}
 	store := ctx.KVStore(k.storeKey)
 	end := types.OutboundFeeEscrowKey(ctx.BlockTime().Unix()+1, [32]byte{})
 	iterator := store.Iterator(types.KeyOutboundFeeEscrow, end)
 	var keys [][]byte
 	var escrows []types.OutboundFeeEscrow
-	for ; iterator.Valid() && len(keys) < limit; iterator.Next() {
+	for ; iterator.Valid() && len(keys) < maxFeeScansPerCollect; iterator.Next() {
 		var escrow types.OutboundFeeEscrow
 		if err := json.Unmarshal(iterator.Value(), &escrow); err != nil {
 			iterator.Close()
@@ -152,35 +172,54 @@ func (k Keeper) ReleaseMaturedOutboundFees(ctx sdk.Context, limit int) (int, sdk
 		escrows = append(escrows, escrow)
 	}
 	iterator.Close()
+	paid := 0
 	for i, escrow := range escrows {
+		if paid >= limit {
+			break
+		}
 		fee, err := types.ParseAmount(escrow.Fee)
-		if err != nil {
-			return 0, total, err
-		}
-		collector, err := sdk.AccAddressFromBech32(escrow.FeeCollector)
-		if err != nil {
-			return 0, total, err
-		}
-		if err := k.bankKeeper.SendCoinsFromModuleToAccount(ctx, types.ModuleName, collector, sdk.NewCoins(sdk.NewCoin(k.nativeDenom, fee))); err != nil {
-			return 0, total, err
+		if err == nil {
+			// Each payout in its own cache: a failure leaves no partial write.
+			cache, write := ctx.CacheContext()
+			if err = k.bankKeeper.SendCoinsFromModuleToAccount(cache, types.ModuleName, collector, sdk.NewCoins(sdk.NewCoin(k.nativeDenom, fee))); err == nil {
+				write()
+			}
 		}
 		store.Delete(keys[i])
+		if err != nil {
+			escrow.MaturesUnix = ctx.BlockTime().Unix() + feePayoutRetrySeconds
+			if setErr := k.setOutboundFeeEscrow(ctx, escrow); setErr != nil {
+				return 0, total, setErr
+			}
+			ctx.EventManager().EmitEvent(sdk.NewEvent("bridge_outbound_fee_payout_failed",
+				sdk.NewAttribute("request_id", escrow.RequestId),
+				sdk.NewAttribute("fee", escrow.Fee),
+				sdk.NewAttribute("retry_unix", fmt.Sprintf("%d", escrow.MaturesUnix)),
+				sdk.NewAttribute("error", err.Error()),
+			))
+			continue
+		}
+		paid++
 		total = total.Add(fee)
 		ctx.EventManager().EmitEvent(sdk.NewEvent("bridge_outbound_fee_collected",
 			sdk.NewAttribute("request_id", escrow.RequestId),
 			sdk.NewAttribute("fee", escrow.Fee),
-			sdk.NewAttribute("fee_collector", escrow.FeeCollector),
+			sdk.NewAttribute("fee_collector", params.FeeCollector),
 		))
 	}
-	return len(escrows), total, nil
+	return paid, total, nil
 }
 
-// releaseMaturedFeesQuietly pays matured commissions on the way of a bridge
-// transfer. A failure never fails the transfer: the payments are dropped
-// and stay held for the next transfer or MsgCollectOutboundFees.
-func (k Keeper) releaseMaturedFeesQuietly(ctx sdk.Context) {
-	cache, write := ctx.CacheContext()
-	if _, _, err := k.ReleaseMaturedOutboundFees(cache, maxFeeReleasesPerTransfer); err == nil {
-		write()
+// validateHeldFees checks imported held commissions: the bridge module
+// account must hold at least their total, or a payout could never succeed.
+func (k Keeper) validateHeldFees(ctx sdk.Context) error {
+	held, err := k.EscrowedOutboundFees(ctx)
+	if err != nil || !held.IsPositive() || k.bankKeeper == nil {
+		return err
 	}
+	balance := k.bankKeeper.GetBalance(ctx, authtypes.NewModuleAddress(types.ModuleName), k.nativeDenom).Amount
+	if balance.LT(held) {
+		return errorsmod.Wrapf(types.ErrInvalidFeeParams, "the bridge module holds %s, less than the held commissions %s", balance, held)
+	}
+	return nil
 }

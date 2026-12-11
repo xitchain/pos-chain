@@ -249,6 +249,8 @@ def validate_bridge(bridge, expected_bootstrap):
         fail("bridge.fee_params.fee_bps must be 10 (0.10 %)")
     if fees.get("min_outbound_fee") != str(BRIDGE_MIN_OUTBOUND_FEE_ATOMIC):
         fail("bridge.fee_params.min_outbound_fee must be 1 XTC in axtc")
+    if bridge.get("outbound_fee_escrows"):
+        fail("bridge must not start with held outbound commissions (outbound_fee_escrows)")
     collector = fees.get("fee_collector")
     if (not isinstance(collector, str) or not re.fullmatch(r"xtc1[02-9ac-hj-np-z]{38}", collector)
             or collector == TESTNET_ADMINISTRATIVE_MULTISIG):

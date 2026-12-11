@@ -384,7 +384,9 @@ func TestBridgeCommissionInRealBlocks(t *testing.T) {
 	require.NoError(t, nw.NextBlockAfter(time.Duration(bridgetypes.OutboundFeeHoldSeconds)*time.Second))
 	result = deliver(&bridgetypes.MsgCollectOutboundFees{Submitter: holder.String()})
 	require.Zero(t, result.Code, result.Log)
-	require.Equal(t, "0x"+outbound["request_id"], event(result, "bridge_outbound_fee_collected")["request_id"])
+	collected := event(result, "bridge_outbound_fee_collected")
+	require.Equal(t, "0x"+outbound["request_id"], collected["request_id"])
+	require.Equal(t, collector.String(), collected["fee_collector"])
 	require.Equal(t, "1700000000000000000", balance(collector))
 	require.Equal(t, "0", balance(module))
 

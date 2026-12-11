@@ -207,6 +207,9 @@ class BridgeGenesisTest(unittest.TestCase):
     def test_nothing_pre_consumed(self):
         self.rejected(bridge_genesis(outbound_daily_usage={"utc_day": 1, "amount": "1"}), "daily usage")
         self.rejected(bridge_genesis(processed_guardian_pauses=["0x" + "ab" * 32]), "guardian pauses")
+        self.rejected(bridge_genesis(outbound_fee_escrows=[
+            {"request_id": "0x" + "ab" * 32, "fee": "1", "matures_unix": 1}]), "held outbound commissions")
+        VERIFY.validate_bridge(bridge_genesis(outbound_fee_escrows=[]), 1000)
 
 
 if __name__ == "__main__":

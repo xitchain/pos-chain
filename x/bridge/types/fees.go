@@ -167,18 +167,14 @@ func (e OutboundFeeEscrow) ID() ([32]byte, error) {
 	return id, nil
 }
 
-// Validate checks a held commission: a positive amount, a canonical
-// collector and a positive maturity.
+// Validate checks a held commission: a positive amount and a positive
+// maturity.
 func (e OutboundFeeEscrow) Validate() error {
 	if _, err := e.ID(); err != nil {
 		return err
 	}
 	if _, err := ParseAmount(e.Fee); err != nil {
 		return errors.New("outbound fee escrow amount must be a canonical positive decimal integer")
-	}
-	collector, err := NormalizeFeeCollector(e.FeeCollector)
-	if err != nil || collector == "" || collector != e.FeeCollector {
-		return errors.New("outbound fee escrow collector must be a canonical bech32 account")
 	}
 	if e.MaturesUnix <= 0 {
 		return errors.New("outbound fee escrow maturity must be positive")
