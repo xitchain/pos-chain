@@ -1,6 +1,7 @@
 package evmd
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestTestnetAppUsesTestnetAuthorities(t *testing.T) {
 func TestPQTestnetAppUsesItsOwnAuthority(t *testing.T) {
 	app := newNetworkApp(config.PQTestnetCosmosChainID, config.PQTestnetEVMChainID, nil)
 	require.Equal(t, config.PQTestnetAdministrativeMultisigAddress, app.BridgeKeeper.Authority())
-	upgradeAuthority, err := app.UpgradeKeeper.Authority(nil, nil)
+	upgradeAuthority, err := app.UpgradeKeeper.Authority(context.Background(), nil)
 	require.NoError(t, err)
 	require.Equal(t, config.PQTestnetAdministrativeMultisigAddress, upgradeAuthority.Address)
 	require.NotEqual(t, TestnetAdministrativeMultisigAddress, upgradeAuthority.Address)

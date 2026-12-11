@@ -6,9 +6,9 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 
-	"github.com/cosmos/cosmos-sdk/client/flags"
-
 	"github.com/xitcoin-xtc/pos-chain/evmd/config"
+
+	"github.com/cosmos/cosmos-sdk/client/flags"
 )
 
 // `xitcoind init --chain-id <id>` on a new home must write the EVM chain ID
