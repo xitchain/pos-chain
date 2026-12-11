@@ -32,7 +32,10 @@ import (
 //     amount burned and released on Cronos. The handler stores fee_bps 10
 //     (0.10 %), min_outbound_fee 1 XTC and the collector of the chain
 //     (bridgeFeeCollectorFor, SetBridgeFeeDefaults). Only the bridge authority changes them
-//     afterwards (MsgUpdateFeeParams).
+//     afterwards (MsgUpdateFeeParams);
+//   - on xitcoin-testnet-v2-1 the route limits become 1.5 billion XTC per
+//     day and per transfer, with an outstanding cap of 5.25 billion XTC
+//     (SetTestnetRouteLimits).
 //
 // It adds no store (the commission parameters live under bridge store key
 // 0x0f) and removes none.
@@ -69,9 +72,12 @@ var errBridgeFeeCollectorUnset = errors.New("xitcoin-bridge-hardening-v3: no fee
 // The Cronos Testnet (338) deployment of the xitcoin-testnet-v2-1 route
 // (contracts repository, deployments/cronos-testnet.json).
 const (
-	testnetBridgeChainID     = "xitcoin-testnet-v2-1"
-	testnetBridgeRouteID     = "0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9"
-	testnetCronosBridgeVault = "0x1c94273C0b199b139D82da3786C9eCbE189D5919"
+	testnetBridgeChainID = "xitcoin-testnet-v2-1"
+	testnetBridgeRouteID = "0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9"
+	// testnetCronosBridgeVault is the new Cronos Testnet vault: the CREATE
+	// address of deployer 0x58A4cC32983B6d99873dc55297315F4a57D76928 at
+	// nonce 9 on chain 338 (the deployment refuses any other address).
+	testnetCronosBridgeVault = "0x69eAc16c379e4b088E17cA5781490d59DEd6114F"
 	testnetCronosXTCToken    = "0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c"
 )
 
@@ -92,6 +98,9 @@ func (app EVMD) runBridgeHardeningV3(ctx context.Context, fromVM module.VersionM
 		return nil, err
 	}
 	if _, err := SetBridgeFeeDefaults(sdkCtx, app.BridgeKeeper, feeCollector); err != nil {
+		return nil, err
+	}
+	if _, err := SetTestnetRouteLimits(sdkCtx, app.BridgeKeeper); err != nil {
 		return nil, err
 	}
 	return versions, nil
@@ -155,5 +164,53 @@ func SetTestnetCronosEndpoints(ctx sdk.Context, bridge bridgekeeper.Keeper) (boo
 		return false, err
 	}
 	ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Info("stored bridge Cronos endpoints", "vault", testnetCronosBridgeVault, "asset", testnetCronosXTCToken)
+	return true, nil
+}
+
+// Route limits of xitcoin-testnet-v2-1 from this upgrade on: 1.5 billion XTC
+// per UTC day in each direction, with no smaller per-transfer cap, and an
+// outstanding cap equal to the XTC maximum supply (5.25 billion XTC).
+const (
+	testnetBridgeDailyLimit     = "1500000000000000000000000000"
+	testnetBridgeMaxOutstanding = "5250000000000000000000000000"
+)
+
+// SetTestnetRouteLimits sets max_transfer_amount and daily_limit to
+// testnetBridgeDailyLimit and raises max_outstanding_amount to at least
+// testnetBridgeMaxOutstanding on the xitcoin-testnet-v2-1 route. Signers,
+// guardian, route ID, source chain and enabled state are kept. It writes
+// nothing on another chain, without a valid route, or when the route is not
+// the deployed route fed by Cronos Testnet, and reports whether it wrote.
+func SetTestnetRouteLimits(ctx sdk.Context, bridge bridgekeeper.Keeper) (bool, error) {
+	if ctx.ChainID() != testnetBridgeChainID {
+		return false, nil
+	}
+	config, found, err := bridge.GetRouteConfig(ctx)
+	if err != nil || !found {
+		ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Error("bridge route limits not set: no valid route", "error", err)
+		return false, nil
+	}
+	if config.RouteID != testnetBridgeRouteID || config.EffectiveSourceChainID(ctx.ChainID()) != bridgetypes.CronosTestnetChainID {
+		ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Error("bridge route limits not set: unexpected route", "route_id", config.RouteID)
+		return false, nil
+	}
+	limits, err := config.Limits()
+	if err != nil {
+		return false, err
+	}
+	maxOutstanding, err := bridgetypes.ParseAmount(testnetBridgeMaxOutstanding)
+	if err != nil {
+		return false, err
+	}
+	config.MaxTransferAmount = testnetBridgeDailyLimit
+	config.DailyLimit = testnetBridgeDailyLimit
+	if limits.MaxOutstandingAmount.LT(maxOutstanding) {
+		config.MaxOutstandingAmount = testnetBridgeMaxOutstanding
+	}
+	if err := bridge.SetRouteConfig(ctx, config); err != nil {
+		return false, err
+	}
+	ctx.Logger().With("upgrade", BridgeHardeningV3UpgradeName).Info("stored bridge route limits",
+		"max_transfer_amount", config.MaxTransferAmount, "daily_limit", config.DailyLimit, "max_outstanding_amount", config.MaxOutstandingAmount)
 	return true, nil
 }

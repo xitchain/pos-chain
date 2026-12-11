@@ -52,13 +52,27 @@ combined usage, never from less than its real usage; from the next UTC day
 each direction has its full `daily_limit`.
 
 On `xitcoin-testnet-v2-1` the handler then stores the Cronos Testnet
-deployment as Cronos endpoints (vault
-`0x1c94273C0b199b139D82da3786C9eCbE189D5919`, tXTC token
-`0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c`, from the `contracts`
-repository `deployments/cronos-testnet.json`), only when the stored route is
+deployment as Cronos endpoints (the new vault
+`0x69eAc16c379e4b088E17cA5781490d59DEd6114F`, CREATE address of deployer
+`0x58A4cC32983B6d99873dc55297315F4a57D76928` at nonce 9 on chain 338, which
+the deployment ceremony refuses to miss; tXTC token
+`0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c`), only when the stored route is
 `0x21121c16b53a726056a6683f00c7eb4da5501ce8a2abc8a4677e06f1e94b5cd9` fed by
 Cronos chain `338` and no endpoints are stored. Check after the upgrade with
 an export (`cronos_vault`, `cronos_asset`) or by reading store key `0x0e`.
+
+On the same route the handler also sets the owner's limits
+(`SetTestnetRouteLimits`):
+
+| Field | Before | After |
+| --- | --- | --- |
+| `daily_limit` (each direction) | 500 XTC | 1,500,000,000 XTC (`1500000000000000000000000000`) |
+| `max_transfer_amount` | 100 XTC | 1,500,000,000 XTC (no smaller per-transfer cap) |
+| `max_outstanding_amount` | 1,000,000 XTC | 5,250,000,000 XTC (`5250000000000000000000000000`, the XTC maximum supply), kept if already higher |
+
+Signers, guardian, route ID, source chain, enabled and paused state, nonces
+and signer-set version are unchanged. Check with `xitcoind query bridge route`.
+The Cronos vault has its own limits, set by its deployment.
 
 On every chain the handler finally stores the default commission
 (`SetBridgeFeeDefaults`): `fee_bps` 10 (0.10 %), `min_outbound_fee`
