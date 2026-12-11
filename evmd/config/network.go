@@ -25,7 +25,20 @@ const (
 	// embedded in the application.
 	TestnetAdministrativeMultisigAddress = "xtc1vza8zsgvrfwmve084ytd8xqdkkm7u9e5csctc2"
 
-	TestnetCosmosChainID        = "xitcoin-testnet-v2-1"
+	TestnetCosmosChainID = "xitcoin-testnet-v2-1"
+
+	// PQTestnetCosmosChainID is the public test network that starts with
+	// ML-DSA-65 validators from genesis: the rehearsal of the mainnet launch.
+	// It has its own EVM chain ID so that no EVM transaction signed for
+	// xitcoin-testnet-v2-1 (101089) or mainnet (101088) can be replayed on it.
+	PQTestnetCosmosChainID        = "xitcoin-testnet-pq-1"
+	PQTestnetEVMChainID    uint64 = 101090
+	// PQTestnetAdministrativeMultisigAddress is the public 2-of-3
+	// administrative authority of xitcoin-testnet-pq-1, made of three keys
+	// distinct from those of the xitcoin-testnet-v2-1 multisig. Its private
+	// keys are never embedded in the application.
+	PQTestnetAdministrativeMultisigAddress = "xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03"
+
 	MainnetCosmosChainID        = "xitcoin"
 	MainnetEVMChainID    uint64 = 101088
 )
@@ -37,6 +50,15 @@ var (
 		CosmosChainID:           TestnetCosmosChainID,
 		EVMChainID:              TestnetEVMChainID,
 		AdministrativeAuthority: TestnetAdministrativeMultisigAddress,
+	}
+
+	// PQTestnet is the post-quantum public test network (ML-DSA-65
+	// validators from genesis), run alongside Testnet.
+	PQTestnet = Network{
+		Name:                    "Xitcoin PQ Testnet",
+		CosmosChainID:           PQTestnetCosmosChainID,
+		EVMChainID:              PQTestnetEVMChainID,
+		AdministrativeAuthority: PQTestnetAdministrativeMultisigAddress,
 	}
 
 	// Mainnet authorities are decided before launch. Until they are set
@@ -54,6 +76,8 @@ func KnownNetwork(chainID string) (Network, bool) {
 	switch strings.TrimSpace(chainID) {
 	case TestnetCosmosChainID:
 		return Testnet, true
+	case PQTestnetCosmosChainID:
+		return PQTestnet, true
 	case MainnetCosmosChainID:
 		return Mainnet, true
 	default:
@@ -75,7 +99,7 @@ func AdministrativeAuthority(chainID string) (string, error) {
 	if network.AdministrativeAuthority == "" {
 		return "", fmt.Errorf("%s (%s): administrative authority is not configured in this release", network.Name, network.CosmosChainID)
 	}
-	if network.CosmosChainID == MainnetCosmosChainID && network.AdministrativeAuthority == TestnetAdministrativeMultisigAddress {
+	if network.CosmosChainID != TestnetCosmosChainID && network.AdministrativeAuthority == TestnetAdministrativeMultisigAddress {
 		return "", fmt.Errorf("%s must not use the testnet administrative multisig", network.Name)
 	}
 	return network.AdministrativeAuthority, nil
