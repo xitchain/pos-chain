@@ -62,13 +62,18 @@ an export (`cronos_vault`, `cronos_asset`) or by reading store key `0x0e`.
 
 On every chain the handler finally stores the default commission
 (`SetBridgeFeeDefaults`): `fee_bps` 10 (0.10 %), `min_outbound_fee`
-1 XTC, paid to `evmd.BridgeFeeCollector`, unless commission parameters are
-already stored. `BridgeFeeCollector` is a placeholder constant in
-`evmd/upgrade_bridge_hardening_v3.go`: **it must be set to the owner's
-collector address before the release binary is built.** While it is empty,
-the handler fails before changing anything and the chain halts at the
-upgrade height. Check after the upgrade with
-`xitcoind query bridge fee-params`.
+1 XTC, unless commission parameters are already stored. The collector
+depends on the chain:
+
+- `xitcoin-testnet-v2-1`: the testnet bridge's Xitcoin submitter,
+  `xtc19ykatstnnlwmwkxcf3f63q0jykhuaq7lhzrsct` (test funds only).
+- Any other chain: `evmd.BridgeFeeCollector`, a placeholder constant in
+  `evmd/upgrade_bridge_hardening_v3.go`. **It must be set before a release
+  for such a chain is built.** While it is empty, the handler fails before
+  changing anything and the chain halts at the upgrade height. Mainnet
+  sets `fee_params` in its genesis instead.
+
+Check after the upgrade with `xitcoind query bridge fee-params`.
 
 ## Clients
 

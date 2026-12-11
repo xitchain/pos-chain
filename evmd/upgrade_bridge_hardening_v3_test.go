@@ -132,3 +132,33 @@ func TestBridgeHardeningV3SetsTheTestnetCronosEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, written)
 }
+
+// On xitcoin-testnet-v2-1 the handler pays the commissions to the testnet
+// bridge's Xitcoin submitter; on any other chain it still refuses to run
+// while BridgeFeeCollector is empty.
+func TestBridgeHardeningV3FeeCollectorPerChain(t *testing.T) {
+	require.Equal(t, "xtc19ykatstnnlwmwkxcf3f63q0jykhuaq7lhzrsct",
+		sdk.MustBech32ifyAddressBytes("xtc", common.HexToAddress(testnetBridgeFeeCollector).Bytes()))
+	require.Equal(t, testnetBridgeFeeCollector, bridgeFeeCollectorFor(testnetBridgeChainID))
+	require.Equal(t, BridgeFeeCollector, bridgeFeeCollectorFor("xitcoin"))
+
+	app, ctx, _ := upgradeTestApp(t)
+	fromVM := app.ModuleManager.GetVersionMap()
+	fromVM[bridgetypes.ModuleName] = 1
+	plan := upgradetypes.Plan{Name: BridgeHardeningV3UpgradeName, Height: ctx.BlockHeight()}
+	if BridgeFeeCollector == "" {
+		_, err := app.bridgeHardeningV3Handler(ctx.WithChainID("xitcoin"), plan, fromVM)
+		require.ErrorIs(t, err, errBridgeFeeCollectorUnset)
+		require.False(t, app.BridgeKeeper.HasFeeParams(ctx))
+	}
+	testnet := ctx.WithChainID(testnetBridgeChainID)
+	versions, err := app.bridgeHardeningV3Handler(testnet, plan, fromVM)
+	require.NoError(t, err)
+	require.Equal(t, uint64(2), versions[bridgetypes.ModuleName])
+	fees, err := app.BridgeKeeper.GetFeeParams(testnet)
+	require.NoError(t, err)
+	require.Equal(t, bridgetypes.FeeParams{
+		FeeBps: bridgetypes.DefaultFeeBps, MinOutboundFee: "1000000000000000000",
+		FeeCollector: sdk.AccAddress(common.HexToAddress(testnetBridgeFeeCollector).Bytes()).String(),
+	}, fees)
+}

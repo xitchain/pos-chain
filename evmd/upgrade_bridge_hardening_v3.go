@@ -30,8 +30,8 @@ import (
 //     floor(amount * fee_bps / 10000) out of the mint, outbound
 //     max(min_outbound_fee, amount * fee_bps / 10000) on top of the net
 //     amount burned and released on Cronos. The handler stores fee_bps 10
-//     (0.10 %), min_outbound_fee 1 XTC and BridgeFeeCollector (see
-//     SetBridgeFeeDefaults). Only the bridge authority changes them
+//     (0.10 %), min_outbound_fee 1 XTC and the collector of the chain
+//     (bridgeFeeCollectorFor, SetBridgeFeeDefaults). Only the bridge authority changes them
 //     afterwards (MsgUpdateFeeParams).
 //
 // It adds no store (the commission parameters live under bridge store key
@@ -39,17 +39,32 @@ import (
 const BridgeHardeningV3UpgradeName = "xitcoin-bridge-hardening-v3"
 
 // BridgeFeeCollector is the Xitcoin account (bech32, or 0x hex) that receives
-// the bridge commissions from the xitcoin-bridge-hardening-v3 upgrade on.
+// the bridge commissions from the xitcoin-bridge-hardening-v3 upgrade on, on
+// any chain other than xitcoin-testnet-v2-1 (mainnet sets fee_params in its
+// genesis instead).
 //
-// PLACEHOLDER: it must be set to the owner's fee collector address before the
-// release is built. While it is empty, the upgrade handler refuses to run and
-// the chain halts at the upgrade height instead of starting without a
-// collector.
+// PLACEHOLDER: it must be set before a release for such a chain is built.
+// While it is empty, the upgrade handler refuses to run there and the chain
+// halts at the upgrade height instead of starting without a collector.
 const BridgeFeeCollector = ""
+
+// testnetBridgeFeeCollector receives the commissions on xitcoin-testnet-v2-1:
+// the testnet bridge's Xitcoin submitter account,
+// xtc19ykatstnnlwmwkxcf3f63q0jykhuaq7lhzrsct (test funds only). Written in
+// hex so that it does not depend on the bech32 prefix.
+const testnetBridgeFeeCollector = "0x292dd5c1739fddb758d84c53a881f225afce83df"
+
+// bridgeFeeCollectorFor returns the collector the upgrade stores on a chain.
+func bridgeFeeCollectorFor(chainID string) string {
+	if chainID == testnetBridgeChainID {
+		return testnetBridgeFeeCollector
+	}
+	return BridgeFeeCollector
+}
 
 // errBridgeFeeCollectorUnset stops the upgrade while BridgeFeeCollector is
 // the empty placeholder.
-var errBridgeFeeCollectorUnset = errors.New("xitcoin-bridge-hardening-v3: BridgeFeeCollector is not set; build the release with the fee collector address")
+var errBridgeFeeCollectorUnset = errors.New("xitcoin-bridge-hardening-v3: no fee collector for this chain (BridgeFeeCollector is not set); build the release with the fee collector address")
 
 // The Cronos Testnet (338) deployment of the xitcoin-testnet-v2-1 route
 // (contracts repository, deployments/cronos-testnet.json).
@@ -61,7 +76,7 @@ const (
 )
 
 func (app EVMD) bridgeHardeningV3Handler(ctx context.Context, _ upgradetypes.Plan, fromVM module.VersionMap) (module.VersionMap, error) {
-	return app.runBridgeHardeningV3(ctx, fromVM, BridgeFeeCollector)
+	return app.runBridgeHardeningV3(ctx, fromVM, bridgeFeeCollectorFor(sdk.UnwrapSDKContext(ctx).ChainID()))
 }
 
 func (app EVMD) runBridgeHardeningV3(ctx context.Context, fromVM module.VersionMap, feeCollector string) (module.VersionMap, error) {
