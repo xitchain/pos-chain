@@ -261,3 +261,49 @@ func (q queryServer) OutboundTransfer(goCtx context.Context, req *types.QueryOut
 	}
 	return &types.QueryOutboundTransferResponse{Transfer: &record, Height: ctx.BlockHeight()}, nil
 }
+
+func (q queryServer) FeeParams(goCtx context.Context, req *types.QueryFeeParamsRequest) (*types.QueryFeeParamsResponse, error) {
+	if req == nil {
+		return nil, errEmptyRequest
+	}
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	params, err := q.keeper.GetFeeParams(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryFeeParamsResponse{Params: &params, Height: ctx.BlockHeight()}, nil
+}
+
+// Quote computes the commission of a transfer with the current parameters,
+// as SettleInbound and InitiateOutboundTransfer would.
+func (q queryServer) Quote(goCtx context.Context, req *types.QueryQuoteRequest) (*types.QueryQuoteResponse, error) {
+	if req == nil {
+		return nil, errEmptyRequest
+	}
+	amount, err := types.ParseAmount(req.Amount)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	ctx := sdk.UnwrapSDKContext(goCtx)
+	params, err := q.keeper.GetFeeParams(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	var quote types.Quote
+	switch types.Direction(req.Direction) {
+	case types.DirectionCronosToXitcoin:
+		quote, err = params.InboundQuote(amount)
+	case types.DirectionXitcoinToCronos:
+		quote, err = params.OutboundQuote(amount)
+	default:
+		return nil, status.Error(codes.InvalidArgument, "direction must be cronos_to_xitcoin or xitcoin_to_cronos")
+	}
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &types.QueryQuoteResponse{
+		Direction: req.Direction, Amount: amount.String(), Fee: quote.Fee.String(), NetAmount: quote.Net.String(),
+		MinimumAmount: quote.Minimum.String(), FeeBps: params.FeeBps, MinOutboundFee: params.MinOutboundFee,
+		Height: ctx.BlockHeight(),
+	}, nil
+}

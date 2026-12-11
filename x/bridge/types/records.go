@@ -232,5 +232,20 @@ func (r OutboundTransferRecord) Validate() error {
 	if r.Height < 0 || !validTxHash(r.TxHash) {
 		return errors.New("outbound transfer height or transaction hash is invalid")
 	}
+	// A record written before commissions existed has neither field.
+	if r.GrossAmount == "" && r.FeeAmount == "" {
+		return nil
+	}
+	gross, err := ParseAmount(r.GrossAmount)
+	if err != nil {
+		return errors.New("outbound transfer gross amount must be a canonical positive decimal integer")
+	}
+	fee, err := ParseNonNegativeAmount(r.FeeAmount)
+	if err != nil {
+		return errors.New("outbound transfer fee must be a canonical decimal integer")
+	}
+	if !amount.Add(fee).Equal(gross) {
+		return errors.New("outbound transfer gross amount must equal the amount plus the fee")
+	}
 	return nil
 }

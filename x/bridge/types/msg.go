@@ -169,3 +169,35 @@ func validateControlSignatures(signatures [][]byte) error {
 	}
 	return nil
 }
+
+// FeeParams returns the requested commission parameters with the fee
+// collector in canonical bech32 (a 0x address is accepted).
+func (m *MsgUpdateFeeParams) FeeParams() (FeeParams, error) {
+	collector, err := NormalizeFeeCollector(m.FeeCollector)
+	if err != nil {
+		return FeeParams{}, err
+	}
+	minimum := m.MinOutboundFee
+	if minimum == "" {
+		minimum = "0"
+	}
+	return FeeParams{FeeBps: m.FeeBps, MinOutboundFee: minimum, FeeCollector: collector}, nil
+}
+
+func (m *MsgUpdateFeeParams) ValidateBasic() error {
+	if m == nil {
+		return errorsmod.Wrap(ErrEmptyRequest, "commission parameters")
+	}
+	if _, err := types.AccAddressFromBech32(m.Authority); err != nil {
+		return errorsmod.Wrapf(sdkerrors.ErrInvalidAddress, "invalid authority address: %s", err)
+	}
+	params, err := m.FeeParams()
+	if err != nil {
+		return err
+	}
+	return params.Validate()
+}
+
+func (m MsgUpdateFeeParams) GetSignBytes() []byte {
+	return AminoCdc.MustMarshalJSON(&m)
+}

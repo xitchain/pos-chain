@@ -21,6 +21,8 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	Query_AttestationStatus_FullMethodName  = "/cosmos.evm.bridge.v1.Query/AttestationStatus"
 	Query_Params_FullMethodName             = "/cosmos.evm.bridge.v1.Query/Params"
+	Query_FeeParams_FullMethodName          = "/cosmos.evm.bridge.v1.Query/FeeParams"
+	Query_Quote_FullMethodName              = "/cosmos.evm.bridge.v1.Query/Quote"
 	Query_Route_FullMethodName              = "/cosmos.evm.bridge.v1.Query/Route"
 	Query_Outstanding_FullMethodName        = "/cosmos.evm.bridge.v1.Query/Outstanding"
 	Query_DailyUsage_FullMethodName         = "/cosmos.evm.bridge.v1.Query/DailyUsage"
@@ -43,6 +45,13 @@ type QueryClient interface {
 	// Params returns the settlement parameters fixed when the application is
 	// wired and the signing domains derived from the chain ID.
 	Params(ctx context.Context, in *QueryParamsRequest, opts ...grpc.CallOption) (*QueryParamsResponse, error)
+	// FeeParams returns the bridge commission parameters.
+	FeeParams(ctx context.Context, in *QueryFeeParamsRequest, opts ...grpc.CallOption) (*QueryFeeParamsResponse, error)
+	// Quote returns the commission, the net amount and the minimum amount of a
+	// transfer of amount in a direction ("cronos_to_xitcoin" or
+	// "xitcoin_to_cronos") under the current parameters, so a client can show
+	// what is received before signing.
+	Quote(ctx context.Context, in *QueryQuoteRequest, opts ...grpc.CallOption) (*QueryQuoteResponse, error)
 	// Route returns the configuration and state of the route with this route
 	// ID, exactly as stored.
 	Route(ctx context.Context, in *QueryRouteRequest, opts ...grpc.CallOption) (*QueryRouteResponse, error)
@@ -90,6 +99,26 @@ func (c *queryClient) Params(ctx context.Context, in *QueryParamsRequest, opts .
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(QueryParamsResponse)
 	err := c.cc.Invoke(ctx, Query_Params_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *queryClient) FeeParams(ctx context.Context, in *QueryFeeParamsRequest, opts ...grpc.CallOption) (*QueryFeeParamsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryFeeParamsResponse)
+	err := c.cc.Invoke(ctx, Query_FeeParams_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *queryClient) Quote(ctx context.Context, in *QueryQuoteRequest, opts ...grpc.CallOption) (*QueryQuoteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryQuoteResponse)
+	err := c.cc.Invoke(ctx, Query_Quote_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -179,6 +208,13 @@ type QueryServer interface {
 	// Params returns the settlement parameters fixed when the application is
 	// wired and the signing domains derived from the chain ID.
 	Params(context.Context, *QueryParamsRequest) (*QueryParamsResponse, error)
+	// FeeParams returns the bridge commission parameters.
+	FeeParams(context.Context, *QueryFeeParamsRequest) (*QueryFeeParamsResponse, error)
+	// Quote returns the commission, the net amount and the minimum amount of a
+	// transfer of amount in a direction ("cronos_to_xitcoin" or
+	// "xitcoin_to_cronos") under the current parameters, so a client can show
+	// what is received before signing.
+	Quote(context.Context, *QueryQuoteRequest) (*QueryQuoteResponse, error)
 	// Route returns the configuration and state of the route with this route
 	// ID, exactly as stored.
 	Route(context.Context, *QueryRouteRequest) (*QueryRouteResponse, error)
@@ -217,6 +253,12 @@ func (UnimplementedQueryServer) AttestationStatus(context.Context, *QueryAttesta
 }
 func (UnimplementedQueryServer) Params(context.Context, *QueryParamsRequest) (*QueryParamsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Params not implemented")
+}
+func (UnimplementedQueryServer) FeeParams(context.Context, *QueryFeeParamsRequest) (*QueryFeeParamsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FeeParams not implemented")
+}
+func (UnimplementedQueryServer) Quote(context.Context, *QueryQuoteRequest) (*QueryQuoteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Quote not implemented")
 }
 func (UnimplementedQueryServer) Route(context.Context, *QueryRouteRequest) (*QueryRouteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Route not implemented")
@@ -292,6 +334,42 @@ func _Query_Params_Handler(srv interface{}, ctx context.Context, dec func(interf
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(QueryServer).Params(ctx, req.(*QueryParamsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Query_FeeParams_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryFeeParamsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).FeeParams(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Query_FeeParams_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).FeeParams(ctx, req.(*QueryFeeParamsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Query_Quote_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryQuoteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(QueryServer).Quote(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Query_Quote_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(QueryServer).Quote(ctx, req.(*QueryQuoteRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -436,6 +514,14 @@ var Query_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Params",
 			Handler:    _Query_Params_Handler,
+		},
+		{
+			MethodName: "FeeParams",
+			Handler:    _Query_FeeParams_Handler,
+		},
+		{
+			MethodName: "Quote",
+			Handler:    _Query_Quote_Handler,
 		},
 		{
 			MethodName: "Route",

@@ -82,6 +82,10 @@ type GenesisState struct {
 	// outbound destinations. Both are optional.
 	CronosVault string `json:"cronos_vault,omitempty"`
 	CronosAsset string `json:"cronos_asset,omitempty"`
+
+	// FeeParams are the bridge commission parameters; absent means no
+	// commission. They do not require a route.
+	FeeParams *FeeParams `json:"fee_params,omitempty"`
 }
 
 // CronosEndpoints returns the genesis Cronos endpoints.
@@ -101,6 +105,11 @@ type DailyUsage struct {
 func DefaultGenesisState() GenesisState { return GenesisState{} }
 
 func (g GenesisState) Validate() error {
+	if g.FeeParams != nil {
+		if err := g.FeeParams.Validate(); err != nil {
+			return err
+		}
+	}
 	if g.RouteConfig == nil {
 		if g.Paused || g.OutstandingAmount != "" || g.OutboundNonce != 0 || g.ControlNonce != 0 || len(g.ProcessedSourceDeposits) != 0 ||
 			g.SignerSetVersion != 0 || g.DailyUsage != nil || g.OutboundDailyUsage != nil || len(g.AttestationRecords) != 0 || len(g.OutboundTransfers) != 0 ||

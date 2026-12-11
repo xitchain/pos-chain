@@ -25,6 +25,7 @@ const (
 	Msg_EmergencyPauseRoute_FullMethodName      = "/cosmos.evm.bridge.v1.Msg/EmergencyPauseRoute"
 	Msg_ResumeRoute_FullMethodName              = "/cosmos.evm.bridge.v1.Msg/ResumeRoute"
 	Msg_UpdateRouteConfig_FullMethodName        = "/cosmos.evm.bridge.v1.Msg/UpdateRouteConfig"
+	Msg_UpdateFeeParams_FullMethodName          = "/cosmos.evm.bridge.v1.Msg/UpdateFeeParams"
 )
 
 // MsgClient is the client API for Msg service.
@@ -45,6 +46,9 @@ type MsgClient interface {
 	ResumeRoute(ctx context.Context, in *MsgResumeRoute, opts ...grpc.CallOption) (*MsgResumeRouteResponse, error)
 	// UpdateRouteConfig requires threshold approval from the current bridge signers.
 	UpdateRouteConfig(ctx context.Context, in *MsgUpdateRouteConfig, opts ...grpc.CallOption) (*MsgUpdateRouteConfigResponse, error)
+	// UpdateFeeParams replaces the commission parameters. Only the bridge
+	// authority can sign it.
+	UpdateFeeParams(ctx context.Context, in *MsgUpdateFeeParams, opts ...grpc.CallOption) (*MsgUpdateFeeParamsResponse, error)
 }
 
 type msgClient struct {
@@ -115,6 +119,16 @@ func (c *msgClient) UpdateRouteConfig(ctx context.Context, in *MsgUpdateRouteCon
 	return out, nil
 }
 
+func (c *msgClient) UpdateFeeParams(ctx context.Context, in *MsgUpdateFeeParams, opts ...grpc.CallOption) (*MsgUpdateFeeParamsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MsgUpdateFeeParamsResponse)
+	err := c.cc.Invoke(ctx, Msg_UpdateFeeParams_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // MsgServer is the server API for Msg service.
 // All implementations must embed UnimplementedMsgServer
 // for forward compatibility.
@@ -133,6 +147,9 @@ type MsgServer interface {
 	ResumeRoute(context.Context, *MsgResumeRoute) (*MsgResumeRouteResponse, error)
 	// UpdateRouteConfig requires threshold approval from the current bridge signers.
 	UpdateRouteConfig(context.Context, *MsgUpdateRouteConfig) (*MsgUpdateRouteConfigResponse, error)
+	// UpdateFeeParams replaces the commission parameters. Only the bridge
+	// authority can sign it.
+	UpdateFeeParams(context.Context, *MsgUpdateFeeParams) (*MsgUpdateFeeParamsResponse, error)
 	mustEmbedUnimplementedMsgServer()
 }
 
@@ -160,6 +177,9 @@ func (UnimplementedMsgServer) ResumeRoute(context.Context, *MsgResumeRoute) (*Ms
 }
 func (UnimplementedMsgServer) UpdateRouteConfig(context.Context, *MsgUpdateRouteConfig) (*MsgUpdateRouteConfigResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method UpdateRouteConfig not implemented")
+}
+func (UnimplementedMsgServer) UpdateFeeParams(context.Context, *MsgUpdateFeeParams) (*MsgUpdateFeeParamsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateFeeParams not implemented")
 }
 func (UnimplementedMsgServer) mustEmbedUnimplementedMsgServer() {}
 func (UnimplementedMsgServer) testEmbeddedByValue()             {}
@@ -290,6 +310,24 @@ func _Msg_UpdateRouteConfig_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Msg_UpdateFeeParams_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MsgUpdateFeeParams)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(MsgServer).UpdateFeeParams(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Msg_UpdateFeeParams_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(MsgServer).UpdateFeeParams(ctx, req.(*MsgUpdateFeeParams))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Msg_ServiceDesc is the grpc.ServiceDesc for Msg service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -320,6 +358,10 @@ var Msg_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "UpdateRouteConfig",
 			Handler:    _Msg_UpdateRouteConfig_Handler,
+		},
+		{
+			MethodName: "UpdateFeeParams",
+			Handler:    _Msg_UpdateFeeParams_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

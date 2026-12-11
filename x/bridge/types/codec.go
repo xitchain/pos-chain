@@ -23,6 +23,7 @@ const initializeRouteConfigName = "xitcoin/bridge/MsgInitializeRouteConfig"
 const emergencyPauseRouteName = "xitcoin/bridge/MsgEmergencyPauseRoute"
 const resumeRouteName = "xitcoin/bridge/MsgResumeRoute"
 const updateRouteConfigName = "xitcoin/bridge/MsgUpdateRouteConfig"
+const updateFeeParamsName = "xitcoin/bridge/MsgUpdateFeeParams"
 
 func init() {
 	RegisterLegacyAminoCodec(amino)
@@ -39,6 +40,7 @@ func RegisterInterfaces(registry codectypes.InterfaceRegistry) {
 		&MsgEmergencyPauseRoute{},
 		&MsgResumeRoute{},
 		&MsgUpdateRouteConfig{},
+		&MsgUpdateFeeParams{},
 	)
 	msgservice.RegisterMsgServiceDesc(registry, &_Msg_serviceDesc)
 }
@@ -51,4 +53,5 @@ func RegisterLegacyAminoCodec(cdc *codec.LegacyAmino) {
 	cdc.RegisterConcrete(&MsgEmergencyPauseRoute{}, emergencyPauseRouteName, nil)
 	cdc.RegisterConcrete(&MsgResumeRoute{}, resumeRouteName, nil)
 	cdc.RegisterConcrete(&MsgUpdateRouteConfig{}, updateRouteConfigName, nil)
+	cdc.RegisterConcrete(&MsgUpdateFeeParams{}, updateFeeParamsName, nil)
 }

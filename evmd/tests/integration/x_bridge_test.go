@@ -31,6 +31,7 @@ import (
 	bridgetypes "github.com/xitcoin-xtc/pos-chain/x/bridge/types"
 
 	"cosmossdk.io/log/v2"
+	sdkmath "cosmossdk.io/math"
 
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	"github.com/cosmos/cosmos-sdk/client"
@@ -181,6 +182,7 @@ func TestBridgeQueriesReadBackProcessedTransfers(t *testing.T) {
 		RequestId: "0x" + burnResponse.RequestId, RouteId: liveBridgeRouteID, Sender: holder.String(),
 		Destination: common.HexToAddress(burn.Destination).Hex(), Amount: burn.Amount, Nonce: 1,
 		Height: outboundHeight, TxHash: strings.ToUpper(hex.EncodeToString(outboundHash[:])),
+		GrossAmount: burn.Amount, FeeAmount: "0",
 	}, *transfer.Transfer)
 
 	outstanding := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/Outstanding", &bridgetypes.QueryOutstandingRequest{}, &bridgetypes.QueryOutstandingResponse{})
@@ -243,4 +245,158 @@ func TestBridgeQueriesReadBackProcessedTransfers(t *testing.T) {
 	require.Equal(t, encoded, proof.Value)
 	keyPath := merkle.KeyPath{}.AppendKey([]byte(bridgetypes.StoreKey), merkle.KeyEncodingURL).AppendKey(recordKey, merkle.KeyEncodingURL)
 	require.NoError(t, rootmulti.DefaultProofRuntime().VerifyValue(proof.ProofOps, app.LastCommitID().Hash, keyPath.String(), proof.Value))
+}
+
+// TestBridgeCommissionInRealBlocks processes an inbound attestation and an
+// outbound burn under the default commission (0.10 %, at least 1 XTC
+// outbound) set in genesis, and checks balances, supply, the vault-backing
+// invariant, the event, the record and the Quote query (gRPC and REST).
+func TestBridgeCommissionInRealBlocks(t *testing.T) {
+	keys := []*ecdsa.PrivateKey{bridgeSignerKey(t, 1), bridgeSignerKey(t, 2), bridgeSignerKey(t, 3)}
+	signers := make([]string, len(keys))
+	for i, key := range keys {
+		signers[i] = crypto.PubkeyToAddress(key.PublicKey).Hex()
+	}
+	route := bridgetypes.RouteConfig{
+		RouteID: liveBridgeRouteID, BridgeSigners: signers,
+		Guardian:          common.HexToAddress("0x00000000000000000000000000000000000000B4").Hex(),
+		MaxTransferAmount: "1000000000000000000000", DailyLimit: "5000000000000000000000",
+		MaxOutstandingAmount: "100000000000000000000000", Enabled: true, SourceChainID: "338",
+	}
+	collector := sdk.AccAddress(common.HexToAddress("0x00000000000000000000000000000000000FEE01").Bytes())
+	fees := bridgetypes.FeeParams{FeeBps: bridgetypes.DefaultFeeBps, MinOutboundFee: bridgetypes.DefaultMinOutboundFee().String(), FeeCollector: collector.String()}
+	keyring := testkeyring.New(1)
+	nw := network.NewUnitTestNetwork(
+		CreateEvmd,
+		network.WithPreFundedAccounts(keyring.GetAllAccAddrs()...),
+		network.WithCustomGenesis(network.CustomGenesisState{bridgetypes.ModuleName: bridgetypes.GenesisState{RouteConfig: &route, FeeParams: &fees}}),
+	)
+	txFactory := evmfactory.New(nw, grpc.NewIntegrationHandler(nw))
+	app := nw.App.GetBaseApp()
+	evmdApp, ok := nw.App.(*evmd.EVMD)
+	require.True(t, ok)
+	holder := keyring.GetAccAddr(0)
+	denom := evmdApp.BridgeKeeper.NativeDenom()
+	balance := func(address sdk.AccAddress) string {
+		return evmdApp.BankKeeper.GetBalance(nw.GetContext(), address, denom).Amount.String()
+	}
+	supply := func() sdkmath.Int { return evmdApp.BankKeeper.GetSupply(nw.GetContext(), denom).Amount }
+	// A fixed gas limit: a refused message must reach the block, not fail
+	// in the gas simulation.
+	gas := uint64(400_000)
+	deliver := func(msg sdk.Msg) *abci.ExecTxResult {
+		t.Helper()
+		tx, err := txFactory.BuildCosmosTx(keyring.GetPrivKey(0), factory.CosmosTxArgs{Msgs: []sdk.Msg{msg}, Gas: &gas})
+		require.NoError(t, err)
+		encoded, err := txFactory.EncodeTx(tx)
+		require.NoError(t, err)
+		block, err := nw.NextBlockWithTxs(encoded)
+		require.NoError(t, err)
+		require.Len(t, block.TxResults, 1)
+		return block.TxResults[0]
+	}
+	event := func(result *abci.ExecTxResult, kind string) map[string]string {
+		t.Helper()
+		for _, e := range result.Events {
+			if e.Type == kind {
+				attributes := map[string]string{}
+				for _, attribute := range e.Attributes {
+					attributes[attribute.Key] = attribute.Value
+				}
+				return attributes
+			}
+		}
+		t.Fatalf("no %s event in %v", kind, result.Events)
+		return nil
+	}
+
+	// Inbound: 700 XTC locked on Cronos; 0.7 XTC commission.
+	msg := &bridgetypes.MsgSubmitAttestation{
+		Submitter: holder.String(), RouteId: liveBridgeRouteID, Direction: string(bridgetypes.DirectionCronosToXitcoin),
+		SourceChainId: "338", SourceRef: "0x" + strings.Repeat("d2", 32), Nonce: 1, Destination: holder.String(),
+		Amount: "700000000000000000000", DeadlineUnix: nw.GetContext().BlockTime().Unix() + 3600,
+	}
+	digest, err := bridgetypes.SigningDigest(msg.Attestation(), nw.GetChainID())
+	require.NoError(t, err)
+	for _, key := range keys[1:] {
+		signature, err := crypto.Sign(digest.Bytes(), key)
+		require.NoError(t, err)
+		msg.Signatures = append(msg.Signatures, signature)
+	}
+	holderBefore := evmdApp.BankKeeper.GetBalance(nw.GetContext(), holder, denom).Amount
+	supplyBefore := supply()
+	result := deliver(msg)
+	require.Zero(t, result.Code, result.Log)
+	inbound := event(result, "bridge_inbound_settled")
+	require.Equal(t, "700000000000000000000", inbound["amount"])
+	require.Equal(t, "700000000000000000", inbound["fee"])
+	require.Equal(t, "699300000000000000000", inbound["recipient_amount"])
+	require.Equal(t, "700000000000000000", balance(collector))
+	gasPaid := holderBefore.Add(sdkmath.NewIntWithDecimal(6993, 17)).Sub(evmdApp.BankKeeper.GetBalance(nw.GetContext(), holder, denom).Amount)
+	require.False(t, gasPaid.IsNegative(), "holder received more than the net amount")
+
+	// Outbound: 250 XTC paid; fee max(1 XTC, 0.25 XTC) = 1 XTC; 249 XTC
+	// burned and released on Cronos.
+	burn := &bridgetypes.MsgInitiateOutboundTransfer{
+		Sender: holder.String(), RouteId: liveBridgeRouteID, Destination: "0x00000000000000000000000000000000000000c5", Amount: "250000000000000000000",
+	}
+	result = deliver(burn)
+	require.Zero(t, result.Code, result.Log)
+	outbound := event(result, "bridge_outbound_burned")
+	require.Equal(t, "249000000000000000000", outbound["amount"])
+	require.Equal(t, "250000000000000000000", outbound["gross_amount"])
+	require.Equal(t, "1000000000000000000", outbound["fee"])
+	require.Equal(t, "1700000000000000000", balance(collector))
+
+	// Vault backing: Cronos locked 700 and releases 249, so it holds 451 XTC;
+	// the bridged supply on Xitcoin, collector included, is the same 451.
+	outstanding := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/Outstanding", &bridgetypes.QueryOutstandingRequest{}, &bridgetypes.QueryOutstandingResponse{})
+	require.Equal(t, "451000000000000000000", outstanding.OutstandingAmount)
+	require.Equal(t, supplyBefore.Add(sdkmath.NewIntWithDecimal(451, 18)).String(), supply().String())
+	outboundUsage := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/OutboundDailyUsage", &bridgetypes.QueryOutboundDailyUsageRequest{}, &bridgetypes.QueryDailyUsageResponse{})
+	require.Equal(t, "249000000000000000000", outboundUsage.UsedAmount)
+	transfer := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/OutboundTransfer",
+		&bridgetypes.QueryOutboundTransferRequest{RequestId: outbound["request_id"]}, &bridgetypes.QueryOutboundTransferResponse{})
+	require.Equal(t, "249000000000000000000", transfer.Transfer.Amount)
+	require.Equal(t, "250000000000000000000", transfer.Transfer.GrossAmount)
+	require.Equal(t, "1000000000000000000", transfer.Transfer.FeeAmount)
+
+	// A burn that does not exceed the 1 XTC minimum commission fails with
+	// code 40 and changes nothing.
+	result = deliver(&bridgetypes.MsgInitiateOutboundTransfer{
+		Sender: holder.String(), RouteId: liveBridgeRouteID, Destination: "0x00000000000000000000000000000000000000c5", Amount: "1000000000000000000",
+	})
+	require.Equal(t, bridgetypes.ErrAmountBelowFee.ABCICode(), result.Code, result.Log)
+	require.Contains(t, result.Log, "minimum outbound amount is 1000000000000000001")
+	require.Equal(t, "1700000000000000000", balance(collector))
+
+	// Only the bridge authority changes the commission.
+	result = deliver(&bridgetypes.MsgUpdateFeeParams{Authority: holder.String(), FeeBps: 0, MinOutboundFee: "0"})
+	require.NotZero(t, result.Code)
+
+	// Quote, over gRPC and the REST gateway.
+	quote := abciQuery(t, app, "/cosmos.evm.bridge.v1.Query/Quote",
+		&bridgetypes.QueryQuoteRequest{Direction: "xitcoin_to_cronos", Amount: "250000000000000000000"}, &bridgetypes.QueryQuoteResponse{})
+	require.Equal(t, "1000000000000000000", quote.Fee)
+	require.Equal(t, "249000000000000000000", quote.NetAmount)
+	require.Equal(t, "1000000000000000001", quote.MinimumAmount)
+	clientCtx := client.Context{}.WithClient(appNode{app: app}).WithCodec(nw.App.AppCodec()).WithInterfaceRegistry(nw.App.InterfaceRegistry())
+	server := api.New(clientCtx, log.NewNopLogger(), nil)
+	evmdApp.RegisterAPIRoutes(server, serverconfig.APIConfig{})
+	for path, check := range map[string]func(map[string]any){
+		"/xitcoin/bridge/v1/quote/cronos_to_xitcoin/700000000000000000000": func(body map[string]any) {
+			require.Equal(t, "700000000000000000", body["fee"])
+			require.Equal(t, "699300000000000000000", body["net_amount"])
+		},
+		"/xitcoin/bridge/v1/fee_params": func(body map[string]any) {
+			require.Equal(t, collector.String(), body["params"].(map[string]any)["fee_collector"])
+		},
+	} {
+		recorder := httptest.NewRecorder()
+		server.GRPCGatewayRouter.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, recorder.Code, "GET %s: %s", path, recorder.Body.String())
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+		check(body)
+	}
 }

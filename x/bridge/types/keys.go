@@ -42,6 +42,8 @@ var (
 	// KeyCronosEndpoints holds the JSON-encoded CronosEndpoints (the Cronos
 	// vault and XTC token addresses refused as outbound destinations).
 	KeyCronosEndpoints = []byte{0x0e}
+	// KeyFeeParams holds the JSON-encoded FeeParams (bridge commission).
+	KeyFeeParams = []byte{0x0f}
 )
 
 // AttestationRecordKey returns the store key of the record of an attestation.

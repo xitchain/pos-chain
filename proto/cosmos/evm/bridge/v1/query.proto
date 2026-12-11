@@ -23,6 +23,19 @@ service Query {
     option (google.api.http).get = "/xitcoin/bridge/v1/params";
   }
 
+  // FeeParams returns the bridge commission parameters.
+  rpc FeeParams(QueryFeeParamsRequest) returns (QueryFeeParamsResponse) {
+    option (google.api.http).get = "/xitcoin/bridge/v1/fee_params";
+  }
+
+  // Quote returns the commission, the net amount and the minimum amount of a
+  // transfer of amount in a direction ("cronos_to_xitcoin" or
+  // "xitcoin_to_cronos") under the current parameters, so a client can show
+  // what is received before signing.
+  rpc Quote(QueryQuoteRequest) returns (QueryQuoteResponse) {
+    option (google.api.http).get = "/xitcoin/bridge/v1/quote/{direction}/{amount}";
+  }
+
   // Route returns the configuration and state of the route with this route
   // ID, exactly as stored.
   rpc Route(QueryRouteRequest) returns (QueryRouteResponse) {
@@ -110,6 +123,37 @@ message Params {
   string guardian_pause_domain = 9;
   // source_deposit_domain separates replay keys from every other hash.
   string source_deposit_domain = 10;
+}
+
+message QueryFeeParamsRequest {}
+
+message QueryFeeParamsResponse {
+  FeeParams params = 1;
+  int64 height = 2;
+}
+
+message QueryQuoteRequest {
+  string direction = 1;
+  // amount is the gross amount in atomic units, canonical decimal: what the
+  // depositor locks on Cronos (inbound) or what the sender pays (outbound).
+  string amount = 2;
+}
+
+message QueryQuoteResponse {
+  string direction = 1;
+  string amount = 2;
+  // fee is the commission sent to the fee collector.
+  string fee = 3;
+  // net_amount is what the recipient receives: minted on Xitcoin (inbound)
+  // or released by the Cronos vault (outbound). "0" when the amount does
+  // not exceed the fee (the transfer would be refused).
+  string net_amount = 4;
+  // minimum_amount is the smallest amount accepted in this direction by the
+  // commission rule.
+  string minimum_amount = 5;
+  uint32 fee_bps = 6;
+  string min_outbound_fee = 7;
+  int64 height = 8;
 }
 
 message QueryRouteRequest {

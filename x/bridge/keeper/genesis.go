@@ -10,6 +10,11 @@ import (
 )
 
 func (k Keeper) InitGenesis(ctx sdk.Context, state types.GenesisState) {
+	if state.FeeParams != nil {
+		if err := k.SetFeeParams(ctx, *state.FeeParams); err != nil {
+			panic(err)
+		}
+	}
 	if state.RouteConfig != nil {
 		config := *state.RouteConfig
 		if config.SourceChainID == "" {
@@ -118,14 +123,25 @@ func (k Keeper) ExportGenesis(ctx sdk.Context) types.GenesisState {
 	if err != nil {
 		panic(err)
 	}
+	var fees *types.FeeParams
+	if k.HasFeeParams(ctx) {
+		params, err := k.GetFeeParams(ctx)
+		if err != nil {
+			panic(err)
+		}
+		fees = &params
+	}
 	if !found {
-		return types.DefaultGenesisState()
+		genesis := types.DefaultGenesisState()
+		genesis.FeeParams = fees
+		return genesis
 	}
 	state, err := k.GetRouteState(ctx)
 	if err != nil {
 		panic(err)
 	}
 	genesis := types.GenesisState{
+		FeeParams:         fees,
 		RouteConfig:       &config,
 		Paused:            state.Paused,
 		OutstandingAmount: k.OutstandingAmount(ctx).String(),

@@ -35,6 +35,9 @@ type BankKeeper interface {
 // Authority returns the account allowed to initialize the first route.
 func (k Keeper) Authority() string { return k.authority }
 
+// NativeDenom is the denomination the bridge mints and burns.
+func (k Keeper) NativeDenom() string { return k.nativeDenom }
+
 func NewKeeper(storeKey storetypes.StoreKey) Keeper {
 	return Keeper{storeKey: storeKey}
 }
