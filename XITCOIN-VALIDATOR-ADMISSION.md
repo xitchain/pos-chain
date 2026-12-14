@@ -2,9 +2,9 @@
 
 ## Public identity
 
-- Network name: Xitcoin Testnet
-- Cosmos chain ID: `xitcoin-testnet-v2-1`
-- EVM chain ID: `101089` (`0x18ae1`)
+- Network name: Xitchain Testnet
+- Cosmos chain ID: `xitcoin-testnet-pq-1`
+- EVM chain ID: `101090` (`0x18ae2`)
 - Native asset: XTC
 - Atomic denomination: `axtc`
 - Decimal precision: 18
@@ -13,7 +13,7 @@
 - EVM addresses: `0x...`
 - Node program: `xitcoind`
 
-The public name is `Xitcoin Testnet`. `xitcoin-testnet-v2-1` is its active technical Cosmos chain ID.
+The public name is `Xitchain Testnet`. `xitcoin-testnet-pq-1` is its active technical Cosmos chain ID.
 
 ## Admission rule
 
@@ -87,9 +87,8 @@ Key generation, Cosmos-KMS remote signing, key rotation and the block size
 impact are described in
 [docs/validator-consensus-keys.md](docs/validator-consensus-keys.md).
 
-The active testnet `xitcoin-testnet-v2-1` still uses ed25519 validator keys.
-`xitcoin-testnet-pq-1` uses ML-DSA-65 validator keys from genesis and
-rehearses the mainnet launch; see [docs/testnet-pq.md](docs/testnet-pq.md).
+The active testnet `xitcoin-testnet-pq-1` uses ML-DSA-65 validator keys from
+genesis and rehearses the mainnet launch; see [docs/testnet-pq.md](docs/testnet-pq.md).
 
 ## Downtime and slashing
 
@@ -114,6 +113,6 @@ the chain. `scripts/verify-xitcoin-mainnet-genesis.py` requires these values.
 
 ## Current release status
 
-Xitcoin Testnet is publicly active as a four-validator canonical testnet network. Its technical Cosmos chain ID is `xitcoin-testnet-v2-1`. Consensus, peer connectivity, binary identity, genesis identity, Cosmos transactions, EVM transactions and the public interfaces have been validated.
+Xitchain Testnet is publicly active as a four-validator canonical testnet network. Its technical Cosmos chain ID is `xitcoin-testnet-pq-1`. Consensus, peer connectivity, binary identity, genesis identity, Cosmos transactions, EVM transactions and the public interfaces have been validated.
 
-Cosmos and EVM transaction validation and the coordinated public endpoint verification were completed against the active V2 network on 2026-09-02. The published endpoints serve that canonical network.
+The published endpoints serve that network. The same validation was completed on the retired `xitcoin-testnet-v2-1` network on 2026-09-02.

@@ -8,9 +8,9 @@ evidence or deployment procedures.
 
 ## Current readiness
 
-- Canonical public-testnet acceptance: **complete** on 2 September 2026
-- Active testnet identity: `xitcoin-testnet-v2-1`
-- Active genesis SHA-256: `5db34acf6496b2c76a6f516e0eb605caef6762552584ddbed7c8703239f33d72`
+- Public-testnet acceptance on the retired `xitcoin-testnet-v2-1`: **complete** on 2 September 2026
+- Active testnet identity: `xitcoin-testnet-pq-1`
+- Active genesis SHA-256: `3b227971ce07f87c80bd1ef6ec08847ddaa9b47065ca4ffc24c467faf8ca9f2d`
 - Source and CI security controls: **present on `main`**
 - Reproducible release-artifact workflow: **present on `main`**; V2 genesis packaging corrected by PR #30
 - Mainnet release authorization: **not granted**

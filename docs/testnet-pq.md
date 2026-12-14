@@ -1,10 +1,10 @@
-# Xitcoin PQ Testnet (`xitcoin-testnet-pq-1`)
+# Xitchain Testnet (`xitcoin-testnet-pq-1`)
 
-`xitcoin-testnet-pq-1` is a public test network whose validators sign with
+`xitcoin-testnet-pq-1` is the active public test network, one whose validators sign with
 ML-DSA-65 consensus keys from the first block. Its genesis is built and
 checked with the rules of the mainnet genesis, so its launch rehearses the
-mainnet launch. It runs alongside `xitcoin-testnet-v2-1`, which keeps its
-ed25519 validators and does not change.
+mainnet launch. It started on 2026-12-11 and replaced `xitcoin-testnet-v2-1`,
+whose validators used ed25519 keys and which was retired on 2026-12-12.
 
 ## Identity
 

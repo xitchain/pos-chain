@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from 'node:crypto';
 // Common constants and helper utilities for precompile tests
 
 const STAKING_PRECOMPILE_ADDRESS = '0x0000000000000000000000000000000000000800'
@@ -126,4 +127,11 @@ export {
     parseValidator,
     findEvent,
     waitWithTimeout
+}
+
+// New ML-DSA-65 consensus public key (1952 bytes, base64): the only key type
+// the local node accepts by default, as on mainnet.
+export function newConsensusPubkey() {
+    const { publicKey } = generateKeyPairSync('ml-dsa-65')
+    return publicKey.export({ type: 'spki', format: 'der' }).subarray(-1952).toString('base64')
 }

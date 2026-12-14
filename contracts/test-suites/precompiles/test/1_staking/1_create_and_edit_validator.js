@@ -6,7 +6,7 @@ import {
     STAKING_PRECOMPILE_ADDRESS,
     DEFAULT_GAS_LIMIT,
     parseValidator,
-    findEvent, waitWithTimeout, RETRY_DELAY_FUNC
+    findEvent, newConsensusPubkey, waitWithTimeout, RETRY_DELAY_FUNC
 } from '../common.js';
 describe('StakingI – createValidator', function() {
     const GAS_LIMIT = DEFAULT_GAS_LIMIT // skip gas estimation for simplicity
@@ -43,7 +43,7 @@ describe('StakingI – createValidator', function() {
         // admission minimum (1 XTC on the local node).
         const deposit = hre.ethers.parseEther('1') // self-delegate 1 native token
         const minSelfDelegation = deposit
-        const pubkey = 'nfJ0axJC9dhta1MAE1EBFaVdxxkYzxYrBaHuJVjG//M='
+        const pubkey = newConsensusPubkey()
 
         // Submit the createValidator transaction
         const tx = await staking.connect(signer).createValidator(
@@ -159,7 +159,7 @@ describe('StakingI – createValidator', function() {
             maxChangeRate: hre.ethers.parseUnits('0.01', 18),
         }
         const deposit = hre.ethers.parseEther('1')
-        const pubkey = 'Qh0rLObqJ5RLRZnYZWB3D7gaTBkdbAxeU3Ex3jBvj2I='
+        const pubkey = newConsensusPubkey()
         await assert.rejects((async () => {
             const tx = await staking.connect(unapproved).createValidator(
                 description,

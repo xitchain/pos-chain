@@ -4,7 +4,7 @@
 
 Acceptance testing uses an isolated route and test assets. Production token governance and production bridge credentials are outside the test environment.
 
-The public `xitcoin-testnet-v2-1` route remains disabled. Run the matrix on an isolated chain initialized with an approved test route. Operators submit inbound approvals with `xitcoind tx bridge submit-attestation` and users initiate outbound burns with `xitcoind tx bridge initiate-outbound`; neither command configures or enables a route. `xitcoind query bridge route` shows the route configuration, paused state and outstanding amount. Approvals must be produced with the v2 network-specific domains described in [bridge-architecture.md](bridge-architecture.md).
+The public `xitcoin-testnet-pq-1` route is open for tests with test tokens. Run the matrix on an isolated chain initialized with an approved test route. Operators submit inbound approvals with `xitcoind tx bridge submit-attestation` and users initiate outbound burns with `xitcoind tx bridge initiate-outbound`; neither command configures or enables a route. `xitcoind query bridge route` shows the route configuration, paused state and outstanding amount. Approvals must be produced with the v2 network-specific domains described in [bridge-architecture.md](bridge-architecture.md).
 
 ## Required tests
 

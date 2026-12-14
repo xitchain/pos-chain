@@ -11,7 +11,7 @@ on:
       - 'go.sum'
       - 'evmd/**'
       - 'tools/**'
-      - 'networks/xitcoin-testnet-v2-1/**'
+      - 'networks'
       - 'scripts/verify-xitcoin-release-state.py'
   push:
     branches: [main]
@@ -24,7 +24,7 @@ on:
       - 'go.sum'
       - 'evmd/**'
       - 'tools/**'
-      - 'networks/xitcoin-testnet-v2-1/**'
+      - 'networks'
       - 'scripts/verify-xitcoin-release-state.py'
 
 concurrency:
@@ -87,7 +87,7 @@ jobs:
             grep -F "version: ${GITHUB_REF_NAME#v}" dist/version-long.txt
           fi
 
-          cp networks/xitcoin-testnet-v2-1/genesis.json dist/genesis.json
+          cp networks/xitcoin-testnet-pq-1/genesis.json dist/genesis.json
 
           (
             cd dist
@@ -97,7 +97,7 @@ jobs:
             sha256sum -c genesis.json.sha256
           )
 
-          grep -F "$(awk '{print $1}' networks/xitcoin-testnet-v2-1/genesis.sha256)" \
+          grep -F "$(awk '{print $1}' networks/xitcoin-testnet-pq-1/genesis.sha256)" \
             dist/genesis.json.sha256
 
       - name: Upload Linux AMD64 release
@@ -135,7 +135,7 @@ jobs:
           )
           grep -F "commit: $GITHUB_SHA" dist/version-long.txt
           grep -F "version: ${GITHUB_REF_NAME#v}" dist/version-long.txt
-          test "$(jq -r '.chain_id' dist/genesis.json)" = "xitcoin-testnet-v2-1"
+          test "$(jq -r '.chain_id' dist/genesis.json)" = "xitcoin-testnet-pq-1"
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -156,8 +156,8 @@ jobs:
             --title "Xitcoin Testnet ${GITHUB_REF_NAME#v}" \
             --notes "Pre-release binary for the active Xitcoin Public Testnet.
 
-          Cosmos chain ID: xitcoin-testnet-v2-1
-          EVM chain ID: 101089
+          Cosmos chain ID: xitcoin-testnet-pq-1
+          EVM chain ID: 101090
           Source commit: $GITHUB_SHA
 
           This release does not activate the Cronos bridge, configure a route, submit a transaction, or authorize mainnet use. Verify both checksum files before installation." \
