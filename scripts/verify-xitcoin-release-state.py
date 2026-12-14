@@ -6,9 +6,12 @@ import json
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[1]
-network = root / "networks/xitcoin-testnet-v2-1"
+network = root / "networks/xitcoin-testnet-pq-1"
 chain = json.loads((network / "chain.json").read_text())
-retired = json.loads((root / "networks/xitcoin-testnet-1/chain.json").read_text())
+retired = [
+    json.loads((root / "networks" / name / "chain.json").read_text())
+    for name in ("xitcoin-testnet-1", "xitcoin-testnet-v2-1")
+]
 genesis_path = network / "genesis.json"
 genesis = json.loads(genesis_path.read_text())
 app_state = genesis["app_state"]
@@ -16,10 +19,10 @@ denom = "axtc"
 
 # Chain IDs and native currency.
 assert chain["status"] == "active"
-assert retired["status"] == "retired"
-assert chain["cosmos_chain_id"] == genesis["chain_id"] == "xitcoin-testnet-v2-1"
-assert chain["evm_chain_id"] == 101089
-assert chain["evm_chain_id_hex"] == "0x18ae1"
+assert all(item["status"] == "retired" for item in retired)
+assert chain["cosmos_chain_id"] == genesis["chain_id"] == "xitcoin-testnet-pq-1"
+assert chain["evm_chain_id"] == 101090
+assert chain["evm_chain_id_hex"] == "0x18ae2"
 assert chain["native_currency"] == {
     "name": "Xitcoin",
     "symbol": "XTC",
