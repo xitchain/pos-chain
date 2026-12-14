@@ -83,22 +83,25 @@ State must provide the required commitment independently.
 
 ## Seat pool
 
-The seat pool is 386,000,000 XTC: 1,500,000 XTC for each of the 193 Member
-States (289,500,000 XTC) plus 96,500,000 XTC shared in proportion to the square
+The seat pool is 308,800,000 XTC: 1,200,000 XTC for each of the 193 Member
+States (231,600,000 XTC) plus 77,200,000 XTC shared in proportion to the square
 root of each Member State's population. Populations are the United Nations
 World Population Prospects 2024 figures (medium variant, 1 July 2026) published
 for each Member State, used as they are, with no territory added to or removed
 from any State. Allocations are whole XTC, rounded by the largest-remainder
-method, and total exactly 386,000,000 XTC. They range from 1,511,216 XTC
-(Tuvalu) to 5,954,251 XTC (India), with a median of 1,858,884 XTC (Hungary).
+method, and total exactly 308,800,000 XTC. They range from 1,208,972 XTC
+(Tuvalu) to 4,763,401 XTC (India), with a median of 1,487,107 XTC (Hungary).
 The method is recorded in `docs/sovereign-allocation-2026.md`; the canonical
 dataset and the script that produces it are in the
 [testnets repository](https://github.com/xitcoin-xtc/testnets/tree/main/xitcoin-testnet-1).
 
 The pool is funded from the Xitchain reserve of Kcalb Ltd, held on Cronos by
-the wallet `0x4993F2012D72C3cFb67eBde946481b9dbFB3F254`. At mainnet the pool
+the wallet `0x8515a588723f0b69492eb694d8e9A34CCFd275b1`. At mainnet the pool
 crosses the bridge one for one, locked on Cronos, so the total supply stays
 5,250,000,000 XTC.
+
+No seat opens and no XTC is delegated where applicable international sanctions
+forbid it.
 
 The allocation is a finite support grant for an activated sovereign validator
 position. It is separate from ordinary validator rewards,

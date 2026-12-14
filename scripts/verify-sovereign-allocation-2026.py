@@ -7,8 +7,8 @@ independently from the population column and compares it with the published
 CSV and JSON, so a change to the method or the numbers cannot go unnoticed.
 
 Canonical method (planned for mainnet, not implemented on chain):
-- pool 386,000,000 XTC = 1,500,000 XTC x 193 Member States + 96,500,000 XTC;
-- the 96,500,000 XTC population pool is shared by the square root of each
+- pool 308,800,000 XTC = 1,200,000 XTC x 193 Member States + 77,200,000 XTC;
+- the 77,200,000 XTC population pool is shared by the square root of each
   Member State's UN WPP 2024 population (medium variant, 1 July 2026), as
   published for that Member State: no territory is consolidated, so China
   does not include Hong Kong, Macao or Taiwan;
@@ -27,8 +27,8 @@ getcontext().prec = 60
 repository = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else Path(__file__).resolve().parents[1]
 network = repository / "networks" / "xitcoin-testnet-1"
 
-POOL = 386_000_000
-EQUAL = 1_500_000
+POOL = 308_800_000
+EQUAL = 1_200_000
 STATES = 193
 POPULATION_POOL = POOL - EQUAL * STATES
 ATOMIC = 10**18
@@ -53,7 +53,7 @@ assert metadata["pool_xtc"] == str(POOL)
 assert metadata["pool_atomic"] == str(POOL * ATOMIC)
 assert metadata["equal_share_per_state_xtc"] == str(EQUAL)
 assert metadata["equal_pool_xtc"] == str(EQUAL * STATES)
-assert metadata["population_pool_xtc"] == str(POPULATION_POOL) == "96500000"
+assert metadata["population_pool_xtc"] == str(POPULATION_POOL) == "77200000"
 
 assert len(rows) == STATES
 iso3 = [row["iso3"] for row in rows]
