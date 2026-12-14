@@ -64,6 +64,9 @@ the wallet `0x8515a588723f0b69492eb694d8e9A34CCFd275b1`. At mainnet the pool
 crosses the bridge one for one, locked on Cronos, so the total supply stays
 5,250,000,000 XTC. The allocation does not create new supply.
 
+No seat opens and no XTC is delegated where applicable international sanctions
+forbid it.
+
 ## Economic function
 
 The allocation is a finite contribution supporting an activated Member State

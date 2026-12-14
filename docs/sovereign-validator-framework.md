@@ -100,6 +100,9 @@ the wallet `0x8515a588723f0b69492eb694d8e9A34CCFd275b1`. At mainnet the pool
 crosses the bridge one for one, locked on Cronos, so the total supply stays
 5,250,000,000 XTC.
 
+No seat opens and no XTC is delegated where applicable international sanctions
+forbid it.
+
 The allocation is a finite support grant for an activated sovereign validator
 position. It is separate from ordinary validator rewards,
 does not create new supply and does not grant automatic admission.
