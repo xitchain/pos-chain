@@ -21,27 +21,27 @@ are not implemented yet.
 
 ## Seat pool and formula
 
-The seat pool is 386,000,000 XTC, the same amount as the sovereign reserve
-account of the running testnet genesis:
+The seat pool is 308,800,000 XTC. The testnet genesis holds a larger test
+reserve (386,000,000 test XTC) that has no link with the mainnet pool:
 
-- 289,500,000 XTC equal share: 1,500,000 XTC for each of the 193 Member States;
-- 96,500,000 XTC population pool, shared in proportion to the square root of
+- 231,600,000 XTC equal share: 1,200,000 XTC for each of the 193 Member States;
+- 77,200,000 XTC population pool, shared in proportion to the square root of
   each Member State's population.
 
 ```text
-allocation_i = 1,500,000
-             + 96,500,000 x sqrt(population_i) / sum(sqrt(population_j))
+allocation_i = 1,200,000
+             + 77,200,000 x sqrt(population_i) / sum(sqrt(population_j))
 ```
 
 Allocations are whole XTC. The units left by rounding are given to the largest
 fractional remainders, with the ISO3 code as the deterministic tie-breaker. The
-193 allocations total exactly 386,000,000 XTC.
+193 allocations total exactly 308,800,000 XTC.
 
 | Example | Population (1 July 2026) | Allocation |
 | --- | ---: | ---: |
-| Smallest: Tuvalu | 9,362 | 1,511,216 XTC |
-| Median: Hungary | 9,585,818 | 1,858,884 XTC |
-| Largest: India | 1,476,625,576 | 5,954,251 XTC |
+| Smallest: Tuvalu | 9,362 | 1,208,972 XTC |
+| Median: Hungary | 9,585,818 | 1,487,107 XTC |
+| Largest: India | 1,476,625,576 | 4,763,401 XTC |
 
 ## Population reference
 
@@ -60,7 +60,7 @@ Source: <https://population.un.org/wpp/>
 ## Funding
 
 The pool is funded from the Xitchain reserve of Kcalb Ltd, held on Cronos by
-the wallet `0x4993F2012D72C3cFb67eBde946481b9dbFB3F254`. At mainnet the pool
+the wallet `0x8515a588723f0b69492eb694d8e9A34CCFd275b1`. At mainnet the pool
 crosses the bridge one for one, locked on Cronos, so the total supply stays
 5,250,000,000 XTC. The allocation does not create new supply.
 
