@@ -34,6 +34,7 @@
 
 ### FEATURES
 
+- `scripts/verify-xitcoin-mainnet-genesis.py` compares a mainnet candidate with every published testnet by default (`--testnet-genesis` is repeatable), pins the bridge route ID and opening limits, requires distinct bridge roles and refuses the bridge identities of a testnet. Testnet releases ship the `xitcoin-testnet-pq-1` genesis.
 - New public test network `xitcoin-testnet-pq-1` (EVM chain ID 101090), with ML-DSA-65 validators from genesis, run alongside `xitcoin-testnet-v2-1` as the rehearsal of the mainnet launch: compiled-in identity and 2-of-3 administrative authority `xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03` (`evmd/config/network.go`); a node refuses another EVM chain ID and a genesis that keeps the `xitcoin-testnet-v2-1` multisig as an authority. `scripts/verify-xitcoin-mainnet-genesis.py --network testnet-pq` applies the mainnet genesis rules to it. See `docs/testnet-pq.md`.
 - Genesis rules (mainnet and `xitcoin-testnet-pq-1`): Cosmos Hub slashing values (`signed_blocks_window` 10000, `min_signed_per_window` 0.05, `slash_fraction_downtime` 0.0001, `downtime_jail_duration` 600s, `slash_fraction_double_sign` 0.05), and genesis validators self-delegate 5,000,000 XTC with `min_self_delegation` 4,900,000 XTC so that a downtime slash never prevents unjailing. See `XITCOIN-VALIDATOR-ADMISSION.md`.
 

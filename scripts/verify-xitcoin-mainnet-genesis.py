@@ -80,12 +80,21 @@ class Network:
     cronos_chain_id: str
     # XTC token contract on that Cronos network (bridge.cronos_asset).
     cronos_xtc_contract: str
+    # Bridge route ID: keccak256 of the route label. The Cronos vault, the
+    # relayer and the genesis must all use it.
+    bridge_route_id: str
     # Chain IDs of other networks that must not appear in the candidate.
     foreign_chain_ids: tuple
+    # Published test networks (networks/<chain ID>/genesis.json) whose
+    # accounts, keys and bridge identities must not be reused.
+    compared_testnets: tuple
     # Expected administrative authority (validator_admission and
     # validator_incentives), or None when it is decided at the ceremony; it
     # must match evmd/config/network.go.
     authority: str = None
+    # Opening limits of the bridge route (per transfer, per day, outstanding)
+    # in axtc, or None when the network does not fix them here.
+    bridge_limits: tuple = None
 
 
 MAINNET = Network(
@@ -93,7 +102,11 @@ MAINNET = Network(
     chain_id="xitcoin",
     cronos_chain_id="25",
     cronos_xtc_contract=CRONOS_XTC_CONTRACT,
+    bridge_route_id="0x06ea306c4bcbb00ceb2c987f7cc99800b5eef7b11990107f0a877f84811ff890",  # XTC:CRONOS:25:XITCOIN
     foreign_chain_ids=("xitcoin-testnet",),
+    compared_testnets=("xitcoin-testnet-v2-1", "xitcoin-testnet-pq-1"),
+    # Same values as the Cronos vault (xitcoin-xtc/contracts).
+    bridge_limits=(25_000 * ATOMIC_PER_XTC, 100_000 * ATOMIC_PER_XTC, 42_000_000 * ATOMIC_PER_XTC),
 )
 # xitcoin-testnet-pq-1 (evmd/config/network.go PQTestnet). Its genesis must
 # not reuse anything of xitcoin-testnet-v2-1, which keeps running.
@@ -102,7 +115,9 @@ TESTNET_PQ = Network(
     chain_id="xitcoin-testnet-pq-1",
     cronos_chain_id="338",
     cronos_xtc_contract="0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c",
+    bridge_route_id="0x1e886fc052308af260c6060c2064362760ece341f8ee0ca1f77d1b7f20dbc0e7",
     foreign_chain_ids=("xitcoin-testnet-v2-1", "xitcoin-testnet-1"),
+    compared_testnets=("xitcoin-testnet-v2-1",),
     authority="xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03",
 )
 NETWORKS = {network.name: network for network in (MAINNET, TESTNET_PQ)}
@@ -235,8 +250,15 @@ def collect_testnet_identities(testnet):
         consensus_keys.add(message["pubkey"]["key"])
         for signer in gentx["auth_info"]["signer_infos"]:
             signer_keys.add(signer["public_key"]["key"])
-    authority = require(app, "validator_admission", "authority")
-    return accounts, operator_addresses, consensus_keys, signer_keys, authority
+    authorities = {require(app, "validator_admission", "authority")}
+    return (accounts, operator_addresses, consensus_keys, signer_keys, authorities,
+            bridge_identities(app.get("bridge") or {}))
+
+
+def merge_testnet_identities(testnets):
+    if not testnets:
+        fail("at least one testnet genesis is required for the comparison")
+    return tuple(set().union(*sets) for sets in zip(*map(collect_testnet_identities, testnets)))
 
 
 def check_gentx_signatures(gentx):
@@ -300,6 +322,29 @@ def check_slashing(candidate):
         fail("slashing.params.downtime_jail_duration must be 600s")
 
 
+def bridge_identities(bridge):
+    """Addresses and route ID that belong to one network only."""
+    route = bridge.get("route_config") or {}
+    values = [*(route.get("bridge_signers") or []), route.get("guardian"), route.get("route_id"),
+              bridge.get("cronos_vault"), (bridge.get("fee_params") or {}).get("fee_collector")]
+    return {value.lower() for value in values if isinstance(value, str) and value}
+
+
+def check_bridge_route(route, network):
+    if route.get("route_id") != network.bridge_route_id:
+        fail(f"bridge.route_config.route_id must be {network.bridge_route_id} on {network.name}")
+    roles = [*(route.get("bridge_signers") or []), route.get("guardian")]
+    if (len(roles) != 4 or any(not isinstance(role, str) or not re.fullmatch(r"0x[0-9a-fA-F]{40}", role)
+                               or int(role, 16) in (0, 0xdead) for role in roles)
+            or len({role.lower() for role in roles}) != 4):
+        fail("bridge route must name three signers and a guardian, all distinct addresses")
+    if network.bridge_limits is not None:
+        names = ("max_transfer_amount", "daily_limit", "max_outstanding_amount")
+        for name, value in zip(names, network.bridge_limits):
+            if str(route.get(name)) != str(value):
+                fail(f"bridge.route_config.{name} must be {value // ATOMIC_PER_XTC} XTC on {network.name}")
+
+
 def validate_bridge(bridge, expected_bootstrap, network=MAINNET):
     """Bridge genesis: one paused, disabled route backed by the bootstrap.
 
@@ -330,6 +375,7 @@ def validate_bridge(bridge, expected_bootstrap, network=MAINNET):
         fail("bridge.route_config.max_outstanding_amount must be a decimal integer")
     if max_outstanding < expected_bootstrap:
         fail("bridge max_outstanding_amount is below the Cronos bootstrap")
+    check_bridge_route(route, network)
     if bridge.get("processed_source_deposits"):
         fail("bridge must not start with processed source deposits")
     if bridge.get("control_nonce", 0) != 0 or bridge.get("outbound_nonce", 0) != 0:
@@ -368,7 +414,7 @@ def validate_bridge(bridge, expected_bootstrap, network=MAINNET):
         fail(f"bridge.fee_params.fee_collector must be a {network.name} xtc1 account")
 
 
-def validate(candidate, testnet, expected_bootstrap, network=MAINNET):
+def validate(candidate, testnets, expected_bootstrap, network=MAINNET):
     if candidate.get("chain_id") != network.chain_id:
         fail(f"{network.name} Cosmos chain ID must be {network.chain_id}")
     if candidate.get("initial_height") != 1:
@@ -451,8 +497,12 @@ def validate(candidate, testnet, expected_bootstrap, network=MAINNET):
         test_operators,
         test_consensus_keys,
         test_signer_keys,
-        test_authority,
-    ) = collect_testnet_identities(testnet)
+        test_authorities,
+        test_bridge,
+    ) = merge_testnet_identities(testnets)
+
+    if bridge_identities(require(app, "bridge")) & test_bridge:
+        fail("candidate reuses a testnet bridge signer, guardian, vault, route or commission account")
 
     accounts = require(app, "auth", "accounts")
     account_addresses = user_account_addresses(accounts)
@@ -503,11 +553,11 @@ def validate(candidate, testnet, expected_bootstrap, network=MAINNET):
     admission = require(app, "validator_admission")
     if set(admission["approved_validators"]) != operators:
         fail("validator-admission allowlist must exactly match the four gentxs")
-    if admission["authority"] == test_authority:
+    if admission["authority"] in test_authorities:
         fail("candidate reuses the testnet validator-admission authority")
     for module in ("validator_admission", "validator_incentives"):
         authority = require(app, module, "authority")
-        if not authority or authority in {test_authority, TESTNET_ADMINISTRATIVE_MULTISIG}:
+        if not authority or authority in test_authorities | {TESTNET_ADMINISTRATIVE_MULTISIG}:
             fail(f"{module}.authority must be the reviewed {network.name} authority, not empty or the testnet multisig")
         if network.authority is not None and authority != network.authority:
             fail(f"{module}.authority must be {network.authority} (evmd/config/network.go)")
@@ -540,16 +590,21 @@ def main():
     parser.add_argument(
         "--testnet-genesis",
         type=Path,
-        default=Path(__file__).resolve().parents[1]
-        / "networks/xitcoin-testnet-v2-1/genesis.json",
+        action="append",
+        help="testnet genesis to compare with, repeatable "
+        "(default: every published testnet the network must not reuse)",
     )
     args = parser.parse_args()
+    network = NETWORKS[args.network]
+    published = Path(__file__).resolve().parents[1] / "networks"
+    testnets = args.testnet_genesis or [
+        published / chain_id / "genesis.json" for chain_id in network.compared_testnets]
 
     result = validate(
         load_json(args.genesis),
-        load_json(args.testnet_genesis),
+        [load_json(path) for path in testnets],
         args.expected_bootstrap_xtc,
-        NETWORKS[args.network],
+        network,
     )
     print(json.dumps(result, indent=2, sort_keys=True))
     print(f"{args.network.replace('-', '_')}_genesis_validation=OK")

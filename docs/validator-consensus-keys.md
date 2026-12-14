@@ -13,8 +13,8 @@ consensus key types a validator may use, at creation and at key rotation.
 |---|---|---|
 | Mainnet (`xitcoin`) | `["ml_dsa_65"]` | Every genesis validator is ML-DSA-65, so ed25519 is not needed. Allowing it would let a validator join, or rotate, to a key that a quantum computer could forge. `scripts/verify-xitcoin-mainnet-genesis.py` rejects any other value. |
 | Devnets (`local_node.sh`, `evmd testnet init-files`) | `["ml_dsa_65"]` by default | Same as mainnet. `CONSENSUS_KEY_ALGO=ed25519` (`local_node.sh`) or `--consensus-key-algo ed25519` (`init-files`) builds a classic devnet. |
-| Testnet `xitcoin-testnet-v2-1` | `["ed25519"]` | Unchanged. Moving it to ML-DSA needs a new genesis or a governance change of the consensus params plus a key rotation of every validator; see "Testnet" below. |
-| Testnet `xitcoin-testnet-pq-1` | `["ml_dsa_65"]` | New public test network built like the mainnet genesis (option 1 below), run alongside `xitcoin-testnet-v2-1`. `scripts/verify-xitcoin-mainnet-genesis.py --network testnet-pq` applies the mainnet rules to its genesis. |
+| Testnet `xitcoin-testnet-v2-1` (retired) | `["ed25519"]` | Retired on 2026-12-12. Moving it to ML-DSA needed a new genesis or a governance change of the consensus params plus a key rotation of every validator; see "Testnet" below. |
+| Testnet `xitcoin-testnet-pq-1` | `["ml_dsa_65"]` | Active public test network, built like the mainnet genesis (option 1 below). `scripts/verify-xitcoin-mainnet-genesis.py --network testnet-pq` applies the mainnet rules to its genesis. |
 
 Removing a key type that a bonded validator still uses halts the chain, so
 `pub_key_types` is only ever extended on a live network, never reduced.
@@ -125,13 +125,14 @@ consensus key once per unbonding period and pays `key_rotation_fee`
 ## Testnet
 
 `xitcoin-testnet-v2-1` was started with ed25519 validators. Moving it to
-ML-DSA-65 is an operator decision with two options:
+ML-DSA-65 had two options; the first was chosen and the old network was
+retired on 2026-12-12:
 
 1. Relaunch with a new genesis built like the mainnet one
    (`pub_key_types = ["ml_dsa_65"]`, ML-DSA-65 gentxs). Every validator
    generates a new key with `--consensus-key-algo ml_dsa_65`. This is
-   `xitcoin-testnet-pq-1` (EVM chain ID 101090), which runs alongside
-   `xitcoin-testnet-v2-1` as the rehearsal of the mainnet launch.
+   `xitcoin-testnet-pq-1` (EVM chain ID 101090), the rehearsal of the mainnet
+   launch.
 2. Keep the chain: upgrade the binary (`xitcoin-sdk-v0.55` upgrade handler),
    add `ml_dsa_65` to `pub_key_types` with a consensus params update by the
    authority, rotate each validator to an ML-DSA-65 key, then remove

@@ -168,10 +168,23 @@ MAINNET_FEES = {"fee_bps": 10, "min_outbound_fee": "1000000000000000000",
                 "fee_collector": "xtc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq9q7xmn"}
 
 
+TESTNET_PQ_ROLES = ["0x6d1a4d2b90b3ea69d36c0231fe9d482ffeb1574e", "0x1a637ffcd288511005eacceb8cbbd180a8b23df2",
+                    "0xc3eb94f8b7758dd132f61604a0827d034f69a569", "0xcb1674f8edd69b823bfabd735217adddfc911499"]
+
+
+def route_config(network=None, **extra):
+    network = network or VERIFY.MAINNET
+    limits = network.bridge_limits or (1000, 1000, 1000)
+    return {"enabled": False, "source_chain_id": network.cronos_chain_id, "route_id": network.bridge_route_id,
+            "bridge_signers": ["0x" + digit * 40 for digit in "123"], "guardian": "0x" + "4" * 40,
+            "max_transfer_amount": str(limits[0]), "daily_limit": str(limits[1]),
+            "max_outstanding_amount": str(limits[2]), **extra}
+
+
 def bridge_genesis(**extra):
     bridge = {
         "paused": True, "outstanding_amount": "1000",
-        "route_config": {"enabled": False, "source_chain_id": "25", "max_outstanding_amount": "1000"},
+        "route_config": route_config(),
         "cronos_asset": VERIFY.CRONOS_XTC_CONTRACT, "cronos_vault": MAINNET_VAULT,
         "fee_params": dict(MAINNET_FEES),
     }
@@ -193,6 +206,20 @@ class BridgeGenesisTest(unittest.TestCase):
         for vault in (None, "", "0x1234", " " + MAINNET_VAULT, "0x" + "0" * 40,
                       "0x000000000000000000000000000000000000dEaD", VERIFY.CRONOS_XTC_CONTRACT.lower(), 7):
             self.rejected(bridge_genesis(cronos_vault=vault), "Cronos bridge vault")
+
+    def test_route(self):
+        for change, message in (
+            ({"route_id": VERIFY.TESTNET_PQ.bridge_route_id}, "route_id must be"),
+            ({"route_id": None}, "route_id must be"),
+            ({"guardian": "0x" + "1" * 40}, "all distinct"),
+            ({"bridge_signers": ["0x" + "1" * 40, "0x" + "2" * 40]}, "three signers"),
+            ({"bridge_signers": None}, "three signers"),
+            ({"guardian": "0x" + "0" * 40}, "all distinct"),
+            ({"max_transfer_amount": "1"}, "max_transfer_amount must be 25000 XTC"),
+            ({"daily_limit": "1"}, "daily_limit must be 100000 XTC"),
+            ({"max_outstanding_amount": "1001"}, "max_outstanding_amount must be 42000000 XTC"),
+        ):
+            self.rejected(bridge_genesis(route_config=route_config(**change)), message)
 
     def test_commission(self):
         VERIFY.validate_bridge(bridge_genesis(), 1000)
@@ -286,6 +313,26 @@ class SlashingTest(unittest.TestCase):
         self.assertLess(after_double_sign, minimum)
 
 
+class TestnetReuseTest(unittest.TestCase):
+    def test_every_testnet_is_compared(self):
+        networks = Path(__file__).resolve().parents[1] / "networks"
+        if not (networks / "xitcoin-testnet-pq-1/genesis.json").exists():
+            self.skipTest("networks submodule not checked out")
+        paths = [networks / chain_id / "genesis.json" for chain_id in VERIFY.MAINNET.compared_testnets]
+        self.assertEqual(set(paths), set(networks.glob("*/genesis.json")) - {networks / "xitcoin-testnet-1/genesis.json"})
+        merged = VERIFY.merge_testnet_identities([VERIFY.load_json(path) for path in paths])
+        for path in paths:
+            for one, every in zip(VERIFY.collect_testnet_identities(VERIFY.load_json(path)), merged):
+                self.assertLessEqual(one, every)
+        self.assertIn(VERIFY.TESTNET_PQ.authority, merged[4])
+        self.assertIn(VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG, merged[4])
+        self.assertLessEqual(set(TESTNET_PQ_ROLES), merged[5])
+
+    def test_no_testnet_is_refused(self):
+        with self.assertRaises(AssertionError):
+            VERIFY.merge_testnet_identities([])
+
+
 class NetworkTest(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[1]
 
@@ -307,7 +354,7 @@ class NetworkTest(unittest.TestCase):
         self.assertNotEqual(authority, VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG)
 
     def test_bridge_follows_network(self):
-        pq = bridge_genesis(route_config={"enabled": False, "source_chain_id": "338", "max_outstanding_amount": "1000"},
+        pq = bridge_genesis(route_config=route_config(VERIFY.TESTNET_PQ),
                             cronos_asset=VERIFY.TESTNET_PQ.cronos_xtc_contract)
         VERIFY.validate_bridge(pq, 1000, VERIFY.TESTNET_PQ)
         with self.assertRaises(AssertionError) as raised:
@@ -331,16 +378,53 @@ class RehearsalGenesisTest(unittest.TestCase):
         if not TESTNET_V2.exists():
             self.skipTest("networks submodule not checked out")
         self.candidate = VERIFY.load_json(REHEARSAL)
-        self.testnet = VERIFY.load_json(TESTNET_V2)
+        # The rehearsal used a throwaway route.
+        self.candidate["app_state"]["bridge"]["route_config"]["route_id"] = VERIFY.TESTNET_PQ.bridge_route_id
+        self.testnets = [VERIFY.load_json(TESTNET_V2)]
 
     def test_accepted_for_testnet_pq(self):
-        result = VERIFY.validate(self.candidate, self.testnet, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+        result = VERIFY.validate(self.candidate, self.testnets, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
         self.assertEqual(result["initial_validator_stake_atomic"], 4 * VERIFY.VALIDATOR_STAKE_ATOMIC)
 
     def test_refused_for_mainnet(self):
         with self.assertRaises(AssertionError) as raised:
-            VERIFY.validate(self.candidate, self.testnet, REHEARSAL_BOOTSTRAP)
+            VERIFY.validate(self.candidate, self.testnets, REHEARSAL_BOOTSTRAP)
         self.assertIn("chain ID must be xitcoin", str(raised.exception))
+
+    def mainnet_candidate(self, authority="xtc1" + "q" * 38):
+        """The rehearsal genesis with the identity and amounts of the mainnet."""
+        bootstrap = 41_000_000 * VERIFY.ATOMIC_PER_XTC
+        text = json.dumps(self.candidate).replace(VERIFY.TESTNET_PQ.chain_id, "xitcoin")
+        candidate = json.loads(text.replace(VERIFY.TESTNET_PQ.authority, authority))
+        app = candidate["app_state"]
+        coins = [{"denom": "axtc", "amount": str(bootstrap)}]
+        app["bank"]["supply"] = coins
+        app["bank"]["balances"] = [{"address": app["bank"]["balances"][0]["address"], "coins": coins}]
+        app["bridge"] = bridge_genesis(outstanding_amount=str(bootstrap))
+        return candidate, bootstrap
+
+    def test_mainnet_against_every_testnet(self):
+        testnets = [VERIFY.load_json(TESTNET_V2.parents[1] / chain_id / "genesis.json")
+                    for chain_id in VERIFY.MAINNET.compared_testnets]
+        candidate, bootstrap = self.mainnet_candidate()
+        VERIFY.validate(candidate, testnets, bootstrap)
+        # An identity of either testnet is refused, whichever comes first.
+        for testnet in testnets:
+            reused, _ = self.mainnet_candidate()
+            message = testnet["app_state"]["genutil"]["gen_txs"][0]["body"]["messages"][0]
+            reused["app_state"]["genutil"]["gen_txs"][0]["body"]["messages"][0]["validator_address"] = (
+                message["validator_address"])
+            with self.assertRaises(AssertionError) as raised:
+                VERIFY.validate(reused, testnets, bootstrap)
+            self.assertIn("testnet validator operator", str(raised.exception))
+        reused, _ = self.mainnet_candidate(VERIFY.TESTNET_PQ.authority)
+        with self.assertRaises(AssertionError):
+            VERIFY.validate(reused, testnets, bootstrap)
+        reused, _ = self.mainnet_candidate()
+        reused["app_state"]["bridge"]["route_config"]["bridge_signers"][0] = TESTNET_PQ_ROLES[0]
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate(reused, testnets, bootstrap)
+        self.assertIn("testnet bridge signer", str(raised.exception))
 
     def test_changes_are_refused(self):
         cases = [
@@ -358,15 +442,24 @@ class RehearsalGenesisTest(unittest.TestCase):
                 node = node[key]
             node[path[-1]] = value
             with self.assertRaises(AssertionError, msg=path) as raised:
-                VERIFY.validate(candidate, self.testnet, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+                VERIFY.validate(candidate, self.testnets, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
             self.assertIn(message, str(raised.exception), path)
+
+    def test_reused_testnet_bridge_identity_is_refused(self):
+        bridge = self.candidate["app_state"]["bridge"]
+        testnet = json.loads(json.dumps(self.testnets[0]))
+        testnet["app_state"]["bridge"] = {"route_config": {"guardian": bridge["route_config"]["guardian"].upper()
+                                                           .replace("0X", "0x")}}
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate(self.candidate, [*self.testnets, testnet], REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+        self.assertIn("testnet bridge signer", str(raised.exception))
 
     def test_min_self_delegation_equal_to_stake_is_refused(self):
         candidate = json.loads(json.dumps(self.candidate))
         message = candidate["app_state"]["genutil"]["gen_txs"][0]["body"]["messages"][0]
         message["min_self_delegation"] = str(VERIFY.VALIDATOR_STAKE_ATOMIC)
         with self.assertRaises(AssertionError) as raised:
-            VERIFY.validate(candidate, self.testnet, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
+            VERIFY.validate(candidate, self.testnets, REHEARSAL_BOOTSTRAP, VERIFY.TESTNET_PQ)
         self.assertIn("4,900,000 XTC", str(raised.exception))
 
 

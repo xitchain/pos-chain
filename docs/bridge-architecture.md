@@ -278,20 +278,20 @@ IDs are accepted as 32 hexadecimal bytes with or without `0x`, in any case, and 
 }
 ```
 
-`GET /xitcoin/bridge/v1/params` on `xitcoin-testnet-v2-1`:
+`GET /xitcoin/bridge/v1/params` on `xitcoin-testnet-pq-1`:
 
 ```json
 {
   "params": {
-    "authority": "xtc1vza8zsgvrfwmve084ytd8xqdkkm7u9e5csctc2",
+    "authority": "xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03",
     "native_denom": "axtc",
     "max_supply": "5250000000000000000000000000",
     "required_approvals": 2,
     "signer_set_size": 3,
-    "chain_id": "xitcoin-testnet-v2-1",
-    "attestation_domain": "xitcoin-bridge-attestation-v2/xitcoin-testnet-v2-1",
-    "control_domain": "xitcoin-bridge-control-v2/xitcoin-testnet-v2-1",
-    "guardian_pause_domain": "xitcoin-bridge-guardian-pause-v2/xitcoin-testnet-v2-1",
+    "chain_id": "xitcoin-testnet-pq-1",
+    "attestation_domain": "xitcoin-bridge-attestation-v2/xitcoin-testnet-pq-1",
+    "control_domain": "xitcoin-bridge-control-v2/xitcoin-testnet-pq-1",
+    "guardian_pause_domain": "xitcoin-bridge-guardian-pause-v2/xitcoin-testnet-pq-1",
     "source_deposit_domain": "xitcoin-bridge-source-deposit-v1"
   }
 }
@@ -370,7 +370,7 @@ The properties above are checked by Go native fuzz targets in `x/bridge/types/fu
 The two addresses (`types.CronosEndpoints`) are stored at bridge store key `0x0e` (JSON `{"vault":…,"asset":…}`) and exported in genesis as `cronos_vault` and `cronos_asset`. Each is optional, must be an exactly spelled EVM address other than zero and `0x…dEaD`, and the two must differ. They are deliberately not part of `RouteConfig`: the `update_route_config` payload hash is the SHA-256 of the JSON route configuration, and adding a field there would change what the signers approve and break signing tools and approvals prepared for the current format. No message can change them; they are set by genesis or by a chain upgrade (a redeployed vault needs a chain upgrade anyway, since the relayer and signers pin the vault too).
 
 - `xitcoin-testnet-v2-1`: the `xitcoin-bridge-hardening-v3` upgrade stores the new Cronos Testnet deployment: vault `0x69eAc16c379e4b088E17cA5781490d59DEd6114F` (CREATE address of deployer `0x58A4cC32983B6d99873dc55297315F4a57D76928` at nonce 9 on chain 338; the deployment refuses any other address), tXTC token `0x21c2B745302353DB64C7bbf5c67B13BdA5b1Da5c`, only if the stored route is `0x21121c16…5cd9` fed by Cronos chain `338` and no endpoints are stored yet.
-- Mainnet: the genesis must set `cronos_asset` to the Cronos XTC contract `0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991` and `cronos_vault` to the mainnet vault, so the vault must be deployed before the genesis is finalized. `scripts/verify-xitcoin-mainnet-genesis.py` rejects a genesis without them, with another asset, or with a vault that is malformed, zero, `0x…dEaD` or equal to the asset.
+- Mainnet: the genesis must set `cronos_asset` to the Cronos XTC contract `0xE45FE733BC8617FA6DAC8437FC44B5FFFA949991` and `cronos_vault` to the mainnet vault, so the vault must be deployed before the genesis is finalized. `scripts/verify-xitcoin-mainnet-genesis.py` rejects a genesis without them, with another asset, or with a vault that is malformed, zero, `0x…dEaD` or equal to the asset. It also requires the route ID `0x06ea306c4bcbb00ceb2c987f7cc99800b5eef7b11990107f0a877f84811ff890` (keccak256 of `XTC:CRONOS:25:XITCOIN`, the same as the vault and the relayer), the opening limits (25,000 XTC per transfer, 100,000 XTC per day, 42,000,000 XTC outstanding), three signers and a guardian that are all distinct, and refuses any signer, guardian, vault, route or commission account of a published testnet genesis.
 
 ## Upgrade notes (xitcoin-bridge-hardening-v3, state-breaking)
 

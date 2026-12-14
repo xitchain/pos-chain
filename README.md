@@ -23,17 +23,17 @@ Cosmos and EVM activity execute on the same sovereign chain and use the same nat
 
 | Property | Testnet | Mainnet |
 | --- | --- | --- |
-| Public name | Xitcoin Testnet | Xitcoin |
+| Public name | Xitchain Testnet | Xitcoin |
 | Status | Canonical public testnet active | Not launched |
-| Cosmos Chain ID | `xitcoin-testnet-v2-1` | `xitcoin` |
-| EVM Chain ID | `101089` | `101088` |
+| Cosmos Chain ID | `xitcoin-testnet-pq-1` | `xitcoin` |
+| EVM Chain ID | `101090` | `101088` |
 | Native asset | XTC | XTC |
 | Atomic denomination | `axtc` | `axtc` |
 | Decimals | 18 | 18 |
 
 XTC is the native asset on both the Cosmos and EVM interfaces. The EVM interface uses the canonical native precompile; no separate wrapped-XTC token is required inside the Xitchain network.
 
-The public name is **Xitcoin Testnet**. The technical Cosmos chain ID `xitcoin-testnet-v2-1` identifies the active genesis. The retired `xitcoin-testnet-1` files remain available only for historical verification.
+The public name is **Xitchain Testnet**. The technical Cosmos chain ID `xitcoin-testnet-pq-1` identifies the active genesis. The files of the retired `xitcoin-testnet-v2-1` and `xitcoin-testnet-1` networks remain available only for historical verification.
 
 ## Post-quantum security
 

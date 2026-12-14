@@ -1,4 +1,4 @@
-# Xitcoin Testnet Operations
+# Xitchain Testnet Operations
 
 ## Network verification
 
@@ -13,7 +13,7 @@ curl -fsS https://rpc-testnet.xitchain.com/status |
   }'
 ```
 
-Expected Chain ID: `xitcoin-testnet-v2-1`. The node must report
+Expected Chain ID: `xitcoin-testnet-pq-1`. The node must report
 `catching_up=false`.
 
 Check the EVM Chain ID:
@@ -26,7 +26,7 @@ curl -fsS \
   jq -r '.result'
 ```
 
-Expected result: `0x18ae1`.
+Expected result: `0x18ae2`.
 
 Check Cosmos staking parameters:
 
@@ -41,14 +41,14 @@ Expected values: `max_validators=258`, `bond_denom=axtc`.
 ## Genesis verification
 
 ```bash
-git clone --recurse-submodules https://github.com/xitcoin-xtc/pos-chain.git
-cd pos-chain/networks/xitcoin-testnet-v2-1
+git clone --recurse-submodules https://github.com/xitchain/pos-chain.git
+cd pos-chain/networks/xitcoin-testnet-pq-1
 sha256sum -c genesis.sha256
 ```
 
 Expected SHA-256:
 
-`5db34acf6496b2c76a6f516e0eb605caef6762552584ddbed7c8703239f33d72`
+`3b227971ce07f87c80bd1ef6ec08847ddaa9b47065ca4ffc24c467faf8ca9f2d`
 
 ## Blockscout indexing
 
