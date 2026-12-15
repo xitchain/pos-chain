@@ -23,7 +23,7 @@
 
 ## Deployment state
 
-Each endpoint below answered on 2026-12-15. The node reports version `0.1.0-testnet.9-6-gd6477c2` (commit `d6477c2`), installed on every validator that day; no upgrade is scheduled. The network started on commit `611914b`. Since `d6477c2`, validator penalties and consensus key rotation fees go to the validator incentive treasury instead of being burned. Neither had happened before the change, so the new version replays the whole history.
+Each endpoint below answered on 2026-12-15. The node reports version `0.1.0-testnet.9-10-g92d3b4b` (commit `92d3b4b`), in service since the coordinated upgrade `xitcoin-community-votes-v1` at block 62851; no other upgrade is scheduled. This upgrade opened [community votes](community-votes.md). The network started on commit `611914b`. Since `d6477c2`, validator penalties and consensus key rotation fees go to the validator incentive treasury instead of being burned. Neither had happened before the change, so that version replays the history from genesis. A node that replays the history runs commit `d6477c2` up to block 62851, where it stops, then commit `92d3b4b`.
 
 | Component | Status | Endpoint |
 | --- | --- | --- |
