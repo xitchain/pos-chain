@@ -92,12 +92,47 @@ restore any data directory.
 2. On a clean machine, create a new ML-DSA-65 key.
 3. Rotate the consensus key with the operator account (`MsgRotateConsPubKey`,
    100 XTC, once per unbonding period; see
-   [consensus keys](validator-consensus-keys.md#key-rotation)).
-4. Start the validator with the new key only after the rotation is applied,
-   and destroy the old key.
+   [consensus keys](validator-consensus-keys.md#key-rotation)):
+
+   ```bash
+   xitcoind tx staking rotate-cons-pub-key \
+     "$(xitcoind comet show-validator --home <new key home>)" --from <operator>
+   ```
+
+   A jailed validator cannot rotate its key: do this before it is jailed for
+   downtime (about half a day).
+4. Two blocks after the transaction the chain expects the new key. Stop the
+   validator if it still runs, replace `priv_validator_key.json`, keep
+   `data/priv_validator_state.json`, start, and destroy the old key.
 
 If the **operator** key is stolen, the validator itself must be replaced
 through [validator admission](validator-admission.md).
+
+## Removing a validator
+
+The admission authority can remove any validator at once; two of its three keys
+sign. Prepare the transaction, have it signed by two members, then broadcast:
+
+```bash
+xitcoind tx validator-admission revoke-validator <xtcvaloper...> \
+  --from <authority address> --generate-only > revoke.json
+```
+
+What happens:
+
+- the validator is jailed and leaves the active set within a few blocks; its
+  place is free for another operator;
+- its operator cannot come back alone: `unjail` is refused until the authority
+  sends `approve-validator`;
+- nothing is taken from it or from its delegators. They can withdraw rewards,
+  move their delegation or unbond as usual.
+
+Count the remaining voting power first. With four equal validators, removing
+one leaves three, and then **all three** must sign for blocks to continue.
+Approve and start a replacement before removing a validator that still works.
+
+To bring it back: `approve-validator` from the authority, then
+`xitcoind tx slashing unjail` from the operator account.
 
 ## A bridge key is stolen or lost
 
@@ -129,5 +164,17 @@ Rehearsed on `xitcoin-testnet-pq-1` on 2026-12-15:
 | Offline copies of the four validator keys | Each one opens and matches its validator |
 | Bridge signer replaced | Done on both sides; deposit and return completed with the new key |
 
-Not rehearsed yet: restoring a validator key on a new machine, rotating a
-consensus key, and an upgrade height on this network.
+Rehearsed on 2026-12-15 on a local network of four ML-DSA-65 validators, with
+the same software and throwaway keys:
+
+| Case | Result |
+|---|---|
+| Removal asked by another account, or with one signature of three | Refused |
+| Validator removed by the authority | Out of the active set at once; blocks continued with three |
+| Removed validator tries to unjail | Refused |
+| Its delegator withdraws rewards, redelegates and unbonds | Accepted |
+| Approved again, then unjailed | Signing again, same `app_hash` on the four nodes |
+| Consensus key rotated | Signing with the new key 9 seconds after the restart |
+
+Not rehearsed yet: restoring a validator key on a new machine, and an upgrade
+height on this network.
