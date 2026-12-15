@@ -123,6 +123,7 @@ are listed in [SECURITY.md](SECURITY.md).
 - [Bridge architecture](docs/bridge-architecture.md)
 - [Transaction signatures](docs/transaction-signatures.md)
 - [Bridge acceptance tests](docs/bridge-testnet-acceptance.md)
+- [Community votes](docs/community-votes.md)
 - [Validator admission](docs/validator-admission.md)
 - [Validator consensus keys (ML-DSA-65)](docs/validator-consensus-keys.md)
 - [IBC launch policy](docs/ibc-launch-policy.md)

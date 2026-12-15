@@ -441,7 +441,7 @@ func NewExampleApp(
 	homePath := cast.ToString(appOpts.Get(flags.FlagHome))
 	// Software upgrades require the network's administrative authority (the
 	// 2-of-3 multisig on the testnet, see config.AdministrativeAuthority).
-	// Executable governance proposals are rejected by ante.
+	// Governance proposals that carry a message are rejected by ante.
 	app.UpgradeKeeper = upgradekeeper.NewKeeper(
 		skipUpgradeHeights,
 		runtime.NewKVStoreService(keys[upgradetypes.StoreKey]),
@@ -468,7 +468,7 @@ func NewExampleApp(
 		appCodec,
 		runtime.NewKVStoreService(keys[govtypes.StoreKey]),
 		app.AccountKeeper,
-		app.BankKeeper,
+		governanceBankKeeper{app.BankKeeper},
 		app.DistrKeeper,
 		app.MsgServiceRouter(),
 		govConfig,
@@ -481,7 +481,7 @@ func NewExampleApp(
 			// Validator admission checks the messages of every new
 			// proposal inside x/gov as well (the governance precompile
 			// does not pass the ante handler), and rejects every proposal
-			// while executable governance is disabled.
+			// that carries a message while executable governance is disabled.
 			validatoradmission.NewGovHooks(
 				app.ValidatorAdmissionKeeper,
 				func(ctx context.Context, proposalID uint64) (govv1.Proposal, error) {

@@ -141,8 +141,13 @@ func TestAdmissionRejectsUnjailOfRevokedValidator(t *testing.T) {
 func TestAdmissionRejectsGovernanceAndMintThroughMsgExec(t *testing.T) {
 	f := newAdmissionFixture(t)
 	proposer := f.operator.String()
+	proposal, err := govtypes.NewMsgSubmitProposal([]sdk.Msg{&stakingtypes.MsgDelegate{DelegatorAddress: proposer}},
+		nil, proposer, "", "t", "s", false)
+	if err != nil {
+		t.Fatalf("proposal construction failed: %v", err)
+	}
 	for name, msg := range map[string]sdk.Msg{
-		"gov v1 proposal":      &govtypes.MsgSubmitProposal{Proposer: proposer, Title: "t", Summary: "s"},
+		"gov v1 proposal":      proposal,
 		"gov v1beta1 proposal": &govv1beta1.MsgSubmitProposal{Proposer: proposer},
 		"mint params":          &minttypes.MsgUpdateParams{Authority: proposer},
 	} {

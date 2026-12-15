@@ -35,6 +35,7 @@ func TestUpgradeNamesAreStableAndUnique(t *testing.T) {
 		SecurityHardeningV2UpgradeName,
 		SDKv055UpgradeName,
 		BridgeHardeningV3UpgradeName,
+		CommunityVotesUpgradeName,
 	}
 
 	require.Equal(t, "xitcoin-validator-incentives-daily-v2", ValidatorIncentivesDailyV2UpgradeName)
@@ -43,6 +44,7 @@ func TestUpgradeNamesAreStableAndUnique(t *testing.T) {
 	require.Equal(t, "xitcoin-security-hardening-v2", SecurityHardeningV2UpgradeName)
 	require.Equal(t, "xitcoin-sdk-v0.55", SDKv055UpgradeName)
 	require.Equal(t, "xitcoin-bridge-hardening-v3", BridgeHardeningV3UpgradeName)
+	require.Equal(t, "xitcoin-community-votes-v1", CommunityVotesUpgradeName)
 
 	seen := make(map[string]struct{}, len(names))
 	for _, name := range names {

@@ -41,15 +41,18 @@ the minimum and reports the others without changing them (see
   (message-server wrapper and staking hook). Unjailing through the slashing
   precompile checks approval as well. Both precompiles are inactive on the
   testnet.
-- Mint parameter changes and governance proposals (gov v1 and v1beta1) are
-  rejected at top level and inside `MsgExec`.
+- Mint parameter changes and governance proposals that carry a message are
+  rejected at top level. Inside `MsgExec`, every proposal is rejected, as are
+  legacy (`v1beta1`) proposals everywhere.
 - Executable governance proposals are disabled in release binaries. Where they
   are enabled (the legacy integration suites), a proposal cannot carry a
   restricted message or a grant for one, at any depth: `x/gov` executes the
   messages of a passed proposal without the ante handler, so the ante handler
   checks them like the messages of a `MsgExec`, and an `x/gov` hook checks
   every new proposal whatever the submission path (including the governance
-  precompile). The hook rejects every proposal while proposals are disabled.
+  precompile). The hook rejects every proposal that carries a message while
+  executable proposals are disabled. A proposal without message is a
+  [community vote](community-votes.md): it executes nothing.
 
 ## Revocation
 

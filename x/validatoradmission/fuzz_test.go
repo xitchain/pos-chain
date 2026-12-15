@@ -113,7 +113,7 @@ func (e referenceEnv) accepts(msgs []sdk.Msg, depth int) bool {
 				return false
 			}
 		case *govtypes.MsgSubmitProposal:
-			if !e.allowGovernance {
+			if !e.allowGovernance && len(msg.Messages) > 0 {
 				return false
 			}
 			inner, ok := resolveAnys(msg.Messages)

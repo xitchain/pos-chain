@@ -99,6 +99,23 @@ class PostQuantumConsensusTest(unittest.TestCase):
         self.rejected(pq_genesis(fee={"denom": "stake", "amount": str(100 * 10**18)}), "key_rotation_fee")
 
 
+class CommunityVotesTest(unittest.TestCase):
+    def genesis(self, **changes):
+        return {"app_state": {"gov": {"params": {
+            **VERIFY.COMMUNITY_VOTE_PARAMS, "min_initial_deposit_ratio": "1.000000000000000000", **changes}}}}
+
+    def test_expected_terms(self):
+        VERIFY.check_community_votes(self.genesis())
+
+    def test_other_terms(self):
+        for name, value in {"min_deposit": [{"denom": "axtc", "amount": "10000000"}],
+                            "voting_period": "172800s",
+                            "min_initial_deposit_ratio": "0.000000000000000000"}.items():
+            with self.assertRaises(AssertionError) as raised:
+                VERIFY.check_community_votes(self.genesis(**{name: value}))
+            self.assertIn(name, str(raised.exception))
+
+
 def closed_ibc_genesis():
     return {"app_state": {
         "ibc": {
@@ -401,6 +418,7 @@ class RehearsalGenesisTest(unittest.TestCase):
         app["bank"]["supply"] = coins
         app["bank"]["balances"] = [{"address": app["bank"]["balances"][0]["address"], "coins": coins}]
         app["bridge"] = bridge_genesis(outstanding_amount=str(bootstrap))
+        app["gov"]["params"].update(VERIFY.COMMUNITY_VOTE_PARAMS)
         return candidate, bootstrap
 
     def test_mainnet_against_every_testnet(self):

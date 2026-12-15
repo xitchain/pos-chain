@@ -14,6 +14,7 @@
 
 ### IMPROVEMENTS
 
+- Community votes: proposals without message are accepted, proposals that carry a message stay refused, and forfeited deposits go to the validator incentive treasury (upgrade `xitcoin-community-votes-v1`, see `docs/community-votes.md`).
 - Slashed stake and consensus key rotation fees are paid to the validator incentive treasury instead of being burned. State-machine change: every validator of a network must switch to it together.
 - [\#758](https://github.com/cosmos/evm/pull/758) Cleanup precompiles abi.json.
 - [\#810](https://github.com/cosmos/evm/pull/810) Fix integration test suite to resolve lock contention problem from external app injection
