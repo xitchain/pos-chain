@@ -15,6 +15,7 @@ import (
 	sdkmath "cosmossdk.io/math"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 	govkeeper "github.com/cosmos/cosmos-sdk/x/gov/keeper"
 	govv1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	minttypes "github.com/cosmos/cosmos-sdk/x/mint/types"
@@ -102,14 +103,23 @@ func TestGovernanceHookIsTheLastLineOfDefence(t *testing.T) {
 		_, err = server.SubmitProposal(ctx, restricted)
 		require.Error(t, err, "governance=%v: the x/gov message server accepted a proposal carrying mint parameters", governance)
 
-		harmless, err := govv1.NewMsgSubmitProposal(nil, deposit, proposer, "text", "text", "text", false)
+		// A text proposal executes nothing: a community vote is open to everyone.
+		text, err := govv1.NewMsgSubmitProposal(nil, deposit, proposer, "text", "text", "text", false)
 		require.NoError(t, err)
 		ctx, _ = c.ctx().CacheContext()
-		_, err = server.SubmitProposal(ctx, harmless)
+		_, err = server.SubmitProposal(ctx, text)
+		require.NoError(t, err, "governance=%v: text proposal", governance)
+
+		spend, err := govv1.NewMsgSubmitProposal([]sdk.Msg{&banktypes.MsgSend{
+			FromAddress: gov.String(), ToAddress: proposer, Amount: deposit,
+		}}, deposit, proposer, "", "spend", "spend", false)
+		require.NoError(t, err)
+		ctx, _ = c.ctx().CacheContext()
+		_, err = server.SubmitProposal(ctx, spend)
 		if governance {
-			require.NoError(t, err, "control: a text proposal is accepted while governance is enabled")
+			require.NoError(t, err, "control: an unrestricted message is accepted while governance is enabled")
 		} else {
-			require.ErrorContains(t, err, "proposals are disabled")
+			require.ErrorContains(t, err, "proposals that execute messages are disabled")
 		}
 	}
 }

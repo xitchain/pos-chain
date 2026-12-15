@@ -25,7 +25,7 @@ Completion of the public testnet does not by itself authorize a mainnet launch.
 - [x] daily balance-derived reward policy specified;
 - [x] canonical Staking keeper used for eligible bonded stake;
 - [x] canonical Bank keeper used for treasury balance;
-- [x] authority configured in genesis (on the testnet, the 2-of-3 administrative multisig; executable governance proposals are disabled);
+- [x] authority configured in genesis (on the testnet, the 2-of-3 administrative multisig; governance proposals that execute messages are disabled);
 - [x] treasury account has no mint or burn permission;
 - [x] public read-only parameter, period and treasury queries;
 - [x] CLI and Cosmos message handlers;
