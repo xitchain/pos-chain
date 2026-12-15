@@ -119,6 +119,7 @@ are listed in [SECURITY.md](SECURITY.md).
 - [Network identity](XITCOIN-NETWORK-IDENTITY.md)
 - [Testnet](docs/testnet.md)
 - [Testnet operations](docs/testnet-operations.md)
+- [Incident runbook](docs/incident-runbook.md)
 - [Bridge architecture](docs/bridge-architecture.md)
 - [Transaction signatures](docs/transaction-signatures.md)
 - [Bridge acceptance tests](docs/bridge-testnet-acceptance.md)
