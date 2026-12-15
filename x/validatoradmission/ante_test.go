@@ -10,6 +10,7 @@ import (
 	sdktestutil "github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	govv1beta1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
 	slashingtypes "github.com/cosmos/cosmos-sdk/x/slashing/types"
 	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
@@ -100,34 +101,39 @@ func TestAdmissionAnteHandlerBlocksAndAllowsValidatorActions(t *testing.T) {
 	}
 }
 
-func TestAdmissionAnteHandlerRejectsOnChainGovernanceProposals(t *testing.T) {
-	key := storetypes.NewKVStoreKey(types.StoreKey)
-	ctx := sdktestutil.DefaultContext(
-		key,
-		storetypes.NewTransientStoreKey("fixed_policy_test"),
-	)
-
-	admissionKeeper := keeper.NewKeeper(key)
-	nextCalled := false
-	handler := NewAdmissionAnteHandler(
-		admissionKeeper,
-		func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
-			nextCalled = true
-			return ctx, nil
-		},
-	)
-
-	proposal := &govtypes.MsgSubmitProposal{
-		Proposer: sdk.AccAddress(bytes.Repeat([]byte{31}, 20)).String(),
-		Metadata: "ipfs://xitcoin-governance-proposal",
-		Title:    "Network proposal",
-		Summary:  "This proposal must not reach the governance message server.",
+// A proposal without message is a vote that executes nothing: it passes. A
+// proposal that carries any message, a legacy proposal and a proposal wrapped
+// in MsgExec are refused.
+func TestAdmissionAnteHandlerOnlyAcceptsProposalsWithoutMessage(t *testing.T) {
+	f := newAdmissionFixture(t)
+	proposal := func(msgs ...sdk.Msg) *govtypes.MsgSubmitProposal {
+		msg, err := govtypes.NewMsgSubmitProposal(msgs, nil, f.operator.String(), "metadata", "t", "s", false)
+		if err != nil {
+			t.Fatalf("proposal construction failed: %v", err)
+		}
+		return msg
 	}
-
-	if _, err := handler(ctx, testTx{messages: []sdk.Msg{proposal}}, false); err == nil {
-		t.Fatal("on-chain governance proposal was accepted")
-	}
-	if nextCalled {
-		t.Fatal("rejected governance proposal reached the next ante handler")
+	delegate := &stakingtypes.MsgDelegate{DelegatorAddress: f.operator.String()}
+	for name, test := range map[string]struct {
+		msg      sdk.Msg
+		accepted bool
+	}{
+		"vote without message": {proposal(), true},
+		"message":              {proposal(delegate), false},
+		"several messages":     {proposal(delegate, delegate), false},
+		"wrapped in MsgExec":   {exec(f.operator, proposal()), false},
+		"legacy proposal":      {&govv1beta1.MsgSubmitProposal{Proposer: f.operator.String()}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			nextCalled := false
+			handler := NewAdmissionAnteHandler(f.keeper, func(ctx sdk.Context, _ sdk.Tx, _ bool) (sdk.Context, error) {
+				nextCalled = true
+				return ctx, nil
+			})
+			_, err := handler(f.ctx, testTx{messages: []sdk.Msg{test.msg}}, false)
+			if (err == nil) != test.accepted || nextCalled != test.accepted {
+				t.Fatalf("accepted = %v, want %v (%v)", nextCalled, test.accepted, err)
+			}
+		})
 	}
 }

@@ -58,6 +58,14 @@ ICS20_PRECOMPILE = "0x0000000000000000000000000000000000000802"
 ICS02_PRECOMPILE = "0x0000000000000000000000000000000000000807"
 # x/staking key_rotation_fee (evmd.KeyRotationFeeXTC).
 KEY_ROTATION_FEE_ATOMIC = 100 * 10**18
+# Community votes (evmd.CommunityVoteParams).
+COMMUNITY_VOTE_PARAMS = {
+    "min_deposit": [{"denom": "axtc", "amount": str(1_000 * ATOMIC_PER_XTC)}],
+    "expedited_min_deposit": [{"denom": "axtc", "amount": str(5_000 * ATOMIC_PER_XTC)}],
+    "voting_period": "604800s",
+    "expedited_voting_period": "259200s",
+    "min_initial_deposit_ratio": "1",
+}
 # Bridge commission (x/bridge/types/fees.go): 0.10 %, at least 1 XTC outbound,
 # paid by the client to the fee collector.
 BRIDGE_FEE_BPS = 10
@@ -170,6 +178,17 @@ def check_post_quantum_consensus(candidate):
     fee = require(candidate, "app_state", "staking", "params", "key_rotation_fee")
     if fee != {"denom": "axtc", "amount": str(KEY_ROTATION_FEE_ATOMIC)}:
         fail("staking key_rotation_fee must be 100 XTC in axtc")
+
+
+def check_community_votes(candidate):
+    """Deposits and periods of community votes (evmd/community_votes.go)."""
+    params = require(candidate, "app_state", "gov", "params")
+    for name, expected in COMMUNITY_VOTE_PARAMS.items():
+        value = params.get(name)
+        if name == "min_initial_deposit_ratio":
+            value = value and str(Decimal(value).normalize())
+        if value != expected:
+            fail(f"gov.params.{name} must be {expected}")
 
 
 def check_ibc_closed(candidate):
@@ -432,6 +451,9 @@ def validate(candidate, testnets, expected_bootstrap, network=MAINNET):
     check_post_quantum_consensus(candidate)
     check_ibc_closed(candidate)
     check_slashing(candidate)
+    # xitcoin-testnet-pq-1 gets its terms from the upgrade, not its genesis.
+    if network is MAINNET:
+        check_community_votes(candidate)
 
     app = require(candidate, "app_state")
     validate_bridge(require(app, "bridge"), expected_bootstrap, network)

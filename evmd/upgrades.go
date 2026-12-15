@@ -188,6 +188,8 @@ func (app EVMD) RegisterUpgradeHandlers() {
 
 	app.UpgradeKeeper.SetUpgradeHandler(BridgeHardeningV3UpgradeName, app.bridgeHardeningV3Handler)
 
+	app.UpgradeKeeper.SetUpgradeHandler(CommunityVotesUpgradeName, app.communityVotesHandler)
+
 	upgradeInfo, err := app.UpgradeKeeper.ReadUpgradeInfoFromDisk()
 	if err != nil {
 		panic(err)

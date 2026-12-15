@@ -83,4 +83,10 @@ func TestProposalsCannotCarryRestrictedMessages(t *testing.T) {
 	if err := disabled.AfterProposalSubmission(f.ctx, harmless.Id, f.operator); err == nil {
 		t.Fatal("the governance hook accepted a proposal while executable governance is disabled")
 	}
+
+	vote := proposalWith(t)
+	disabled = NewGovHooks(f.keeper, func(context.Context, uint64) (govtypes.Proposal, error) { return vote, nil }, false)
+	if err := disabled.AfterProposalSubmission(f.ctx, vote.Id, f.operator); err != nil {
+		t.Fatalf("the governance hook rejected a vote without message: %v", err)
+	}
 }

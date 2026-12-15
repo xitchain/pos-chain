@@ -18,6 +18,7 @@ import (
 	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
+	stakingtypes "github.com/cosmos/cosmos-sdk/x/staking/types"
 
 	"github.com/xitcoin-xtc/pos-chain/evmd/config"
 	srvflags "github.com/xitcoin-xtc/pos-chain/server/flags"
@@ -98,18 +99,17 @@ func (tx proposalTx) GetMsgs() []sdk.Msg { return tx.msgs }
 func (tx proposalTx) GetMsgsV2() ([]protov2.Message, error) { return nil, nil }
 
 // The former node-local option no longer changes consensus behaviour: a node
-// that still sets it in app.toml rejects proposals like every other node.
+// that still sets it in app.toml rejects executable proposals like every other node.
 func TestGovernanceProposalSubmissionIsNotANodeOption(t *testing.T) {
 	require.False(t, governanceProposalSubmissionEnabled())
 	app := newNetworkApp("xitcoin-governance-option-test", config.TestnetEVMChainID, map[string]interface{}{
 		"unsafe-enable-governance-proposal-submission": true,
 	})
 	ctx := app.NewUncachedContext(false, cmtproto.Header{ChainID: "xitcoin-governance-option-test"})
-	proposal := &govtypes.MsgSubmitProposal{
-		Proposer: sdk.AccAddress(make([]byte, 20)).String(),
-		Title:    "Network proposal",
-		Summary:  "Must not reach the governance message server.",
-	}
-	_, err := app.AnteHandler()(ctx, proposalTx{msgs: []sdk.Msg{proposal}}, false)
-	require.ErrorContains(t, err, "executable on-chain proposals are disabled")
+	proposer := sdk.AccAddress(make([]byte, 20))
+	proposal, err := govtypes.NewMsgSubmitProposal([]sdk.Msg{&stakingtypes.MsgDelegate{DelegatorAddress: proposer.String()}},
+		nil, proposer.String(), "", "Network proposal", "Must not reach the governance message server.", false)
+	require.NoError(t, err)
+	_, err = app.AnteHandler()(ctx, proposalTx{msgs: []sdk.Msg{proposal}}, false)
+	require.ErrorContains(t, err, "proposals that execute messages are disabled")
 }

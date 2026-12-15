@@ -129,11 +129,15 @@ func (c admissionChecker) checkMessages(ctx sdk.Context, messages []sdk.Msg, dep
 	return nil
 }
 
-// checkProposalMessages rejects a proposal while executable governance is
-// disabled, and otherwise checks its messages as nested messages.
+// checkProposalMessages rejects a proposal that carries any message while
+// executable governance is disabled, and otherwise checks its messages as
+// nested messages. A proposal without message is a vote that executes nothing.
 func (c admissionChecker) checkProposalMessages(ctx sdk.Context, proposal *govtypes.MsgSubmitProposal, depth int) error {
 	if !c.allowGovernance {
-		return errGovernanceDisabled()
+		if len(proposal.Messages) > 0 {
+			return errGovernanceDisabled()
+		}
+		return nil
 	}
 	inner, err := proposal.GetMsgs()
 	if err != nil {
@@ -145,7 +149,7 @@ func (c admissionChecker) checkProposalMessages(ctx sdk.Context, proposal *govty
 func errGovernanceDisabled() error {
 	return errorsmod.Wrap(
 		sdkerrors.ErrUnauthorized,
-		"Governance safeguards: executable on-chain proposals are disabled",
+		"Governance safeguards: proposals that execute messages are disabled",
 	)
 }
 

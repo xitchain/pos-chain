@@ -478,8 +478,8 @@ func TestMintParametersAndProposalsAreRejectedWithGovernanceDisabled(t *testing.
 	legacy, err := govv1beta1.NewMsgSubmitProposal(govv1beta1.NewTextProposal("attack", "attack"), deposit, attacker.acc)
 	require.NoError(t, err)
 	t.Run("proposal: direct transaction", func(t *testing.T) {
-		requireRejected(t, c.cosmosTx(attacker, proposal), "proposals are disabled")
-		requireRejected(t, c.cosmosTx(attacker, legacy), "proposals are disabled")
+		requireRejected(t, c.cosmosTx(attacker, proposal), "proposals that execute messages are disabled")
+		requireRejected(t, c.cosmosTx(attacker, legacy), "Governance safeguards")
 	})
 	t.Run("proposal: MsgExec, nested MsgExec and grant", func(t *testing.T) {
 		requireRejected(t, c.cosmosTx(attacker, exec(attacker, proposal)), "")

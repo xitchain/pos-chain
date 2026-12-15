@@ -36,18 +36,22 @@ func NewGovHooks(admissionKeeper keeper.Keeper, proposal ProposalReader, allowGo
 	return GovHooks{keeper: admissionKeeper, proposal: proposal, allowGovernance: allowGovernanceProposalSubmission}
 }
 
-// AfterProposalSubmission rejects every proposal while executable governance
-// is disabled, and otherwise a proposal carrying a restricted message (a
+// AfterProposalSubmission rejects a proposal that carries any message while
+// executable governance is disabled (a vote without message executes nothing),
+// and otherwise a proposal carrying a restricted message (a
 // validator creation or unjail, a mint parameter change, a grant for one of
 // them) at any depth. x/gov calls it inside SubmitProposal; an error aborts
 // the submission.
 func (h GovHooks) AfterProposalSubmission(goCtx context.Context, proposalID uint64, _ sdk.AccAddress) error {
-	if !h.allowGovernance {
-		return errGovernanceDisabled()
-	}
 	proposal, err := h.proposal(goCtx, proposalID)
 	if err != nil {
 		return err
+	}
+	if !h.allowGovernance {
+		if len(proposal.Messages) > 0 {
+			return errGovernanceDisabled()
+		}
+		return nil
 	}
 	messages, err := proposal.GetMsgs()
 	if err != nil {
