@@ -10,7 +10,7 @@
     ]
   },
   "dependencies": {
-    "yargs": "^18.2.0"
+    "yargs": "^18.2.1"
   },
   "standard": {
     "globals": [
