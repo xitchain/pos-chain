@@ -57,7 +57,9 @@ destroyed, or its disk erased. If that is not certain, use
    `priv_validator_key.json` and `node_key.json` from the offline encrypted
    backup, and keep the `data/priv_validator_state.json` of this node. Wait
    until the network is at least ten blocks past the last block signed by the
-   old machine, then start.
+   old machine, then start. That state file is at height 0, because the key made
+   by `init` never signed: the wait is the only protection against signing the
+   same height twice.
 7. Update the firewall and the peers of the other nodes if the address changed.
 
 State snapshots come from the public node (`snapshot-interval = 2000` in
@@ -149,8 +151,11 @@ Check the published checksum on every machine first.
 - **Same consensus rules:** replace the binary on one validator at a time.
   Wait until it signs again before the next. The public node goes last.
 - **New consensus rules:** schedule an upgrade height approved by the
-  authority. Every validator stops at that height and starts the new binary.
-  Rehearse it on the test network first.
+  authority (`MsgSoftwareUpgrade`, two signatures of three). At that height
+  every node logs `UPGRADE "<name>" NEEDED` and makes no more blocks, but its
+  process keeps running: stop the service, replace the binary, start it. Blocks
+  resume when the third validator runs the new binary. The old binary stops
+  again at the same height. Rehearse it on the test network first.
 
 ## Drills
 
@@ -175,6 +180,18 @@ the same software and throwaway keys:
 | Its delegator withdraws rewards, redelegates and unbonds | Accepted |
 | Approved again, then unjailed | Signing again, same `app_hash` on the four nodes |
 | Consensus key rotated | Signing with the new key 9 seconds after the restart |
+| Server destroyed, validator key restored on a new home | State copied from the network in 20 seconds, same `app_hash`; signing again 11 seconds after the restart, no double signature |
+| Upgrade height asked by another account, or with one signature of three | Refused |
+| Upgrade height approved by two signatures | The four validators stopped at the planned height; the old binary refused to continue |
+| New binary installed | Still waiting with two validators, blocks resumed with the third, same `app_hash` on the four nodes |
 
-Not rehearsed yet: restoring a validator key on a new machine, and an upgrade
-height on this network.
+Rehearsed on 2026-12-15 on a local copy of the Cronos Testnet bridge vault,
+with the approvals of two signer hosts:
+
+| Case | Result |
+|---|---|
+| Vault reopened with one approval, before the one-hour delay, with an expired approval, or with one that was already used | Refused |
+| Vault reopened with two approvals after the delay | Open |
+| Guardian reopens during the delay | Open at once; the queued reopening is cancelled |
+
+Not rehearsed yet on the public testnet: these local cases.
