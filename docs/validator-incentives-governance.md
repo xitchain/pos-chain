@@ -88,6 +88,20 @@ Verified bridge funding, approved application revenue or approved buybacks may
 credit the treasury. Once credited, the new balance is included in the next
 daily calculation. Funding grants no withdrawal or governance authority.
 
+## Penalties and key rotation fees
+
+The standard staking module destroys slashed stake and consensus key rotation
+fees. On Xitchain both are paid to the Validator Incentive Treasury instead:
+the supply does not change, and the amount enters the next daily calculation.
+The part of a penalty taken from stake that is already unbonding follows the
+same path. Nothing else changes: who is punished, when and by how much.
+
+`x/staking` alone receives the bank keeper that does this
+(`evmd/staking_bank.go`). The bridge still burns what it releases on Cronos.
+
+The events of `x/slashing` and `x/staking` keep their standard names, so
+`burned_coins` and `fee_burned` there are the amounts paid to the treasury.
+
 ## Supply boundary
 
 The current Cronos contract `totalSupply` is reconciled independently of the
