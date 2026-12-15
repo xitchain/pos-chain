@@ -69,7 +69,8 @@ var maccPerms = map[string][]string{
 	stakingtypes.BondedPoolName:    {authtypes.Burner, authtypes.Staking},
 	stakingtypes.NotBondedPoolName: {authtypes.Burner, authtypes.Staking},
 	govtypes.ModuleName:            {authtypes.Burner},
-	// SDK v0.55: consensus key rotation fees are paid to this account and burned.
+	// SDK v0.55: consensus key rotation fees pass through this account, then go to
+	// the validator incentive treasury (see stakingBankKeeper in package evmd).
 	stakingtypes.KeyRotationFeePoolName: {authtypes.Burner},
 
 	// Cosmos EVM modules

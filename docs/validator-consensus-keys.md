@@ -119,7 +119,8 @@ Notes:
 
 Cosmos SDK v0.55 adds `MsgRotateConsPubKey`. A validator can rotate its
 consensus key once per unbonding period and pays `key_rotation_fee`
-(100 XTC on Xitchain, burned). The new key must be of a type listed in
+(100 XTC on Xitchain, paid to the
+validator incentive treasury). The new key must be of a type listed in
 `pub_key_types`, so on mainnet it is ML-DSA-65.
 
 ## Testnet
