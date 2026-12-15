@@ -23,7 +23,7 @@
 
 ## Deployment state
 
-Each endpoint below answered on 2026-12-14. The node reports version `0.1.0-testnet.9-1-g611914b` (commit `611914b`); no upgrade is scheduled.
+Each endpoint below answered on 2026-12-15. The node reports version `0.1.0-testnet.9-6-gd6477c2` (commit `d6477c2`), installed on every validator that day; no upgrade is scheduled. The network started on commit `611914b`. Since `d6477c2`, validator penalties and consensus key rotation fees go to the validator incentive treasury instead of being burned. Neither had happened before the change, so the new version replays the whole history.
 
 | Component | Status | Endpoint |
 | --- | --- | --- |
