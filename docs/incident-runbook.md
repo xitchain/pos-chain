@@ -136,6 +136,10 @@ Approve and start a replacement before removing a validator that still works.
 To bring it back: `approve-validator` from the authority, then
 `xitcoind tx slashing unjail` from the operator account.
 
+The authority account pays its fees: it must hold some XTC before the removal.
+For a planned removal, sign the approval and the `unjail` in advance, so that
+the return does not wait for signatures.
+
 ## A bridge key is stolen or lost
 
 - A signer: the guardian pauses if theft is suspected, then two signers
@@ -167,6 +171,8 @@ Rehearsed on `xitcoin-testnet-pq-1` on 2026-12-15:
 | Public node stopped for 4 minutes | Alert from the second host in about 3 minutes; the bridge resumed by itself |
 | New node built from a state snapshot | Synchronized in 25 seconds, same `app_hash` as the network |
 | Offline copies of the four validator keys | Each one opens and matches its validator |
+| Validator removed by the authority (two signatures of three) | Out of the active set; ten blocks in 53 seconds with three validators; its own `unjail` refused in simulation |
+| Approved again, then unjailed | Signing again 24 seconds after the `unjail`, stake unchanged, same `app_hash` on the five nodes, bridge balanced |
 | Bridge signer replaced | Done on both sides; deposit and return completed with the new key |
 
 Rehearsed on 2026-12-15 on a local network of four ML-DSA-65 validators, with
@@ -194,4 +200,5 @@ with the approvals of two signer hosts:
 | Vault reopened with two approvals after the delay | Open |
 | Guardian reopens during the delay | Open at once; the queued reopening is cancelled |
 
-Not rehearsed yet on the public testnet: these local cases.
+Not rehearsed yet on the public testnet: a key rotation, a destroyed server, an
+upgrade height and a vault reopened by the signers.
