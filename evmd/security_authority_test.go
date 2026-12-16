@@ -74,10 +74,17 @@ func TestPublicNetworksRefuseWrongIdentity(t *testing.T) {
 	require.PanicsWithError(t, "Xitcoin Testnet (xitcoin-testnet-v2-1) requires evm.evm-chain-id = 101089 in app.toml, got 101088", func() {
 		newNetworkApp(config.TestnetCosmosChainID, config.MainnetEVMChainID, nil)
 	})
-	// Mainnet authorities are not decided in this release.
-	require.Panics(t, func() {
-		newNetworkApp(config.MainnetCosmosChainID, config.MainnetEVMChainID, nil)
+	require.PanicsWithError(t, "Xitcoin (xitcoin) requires evm.evm-chain-id = 101088 in app.toml, got 101090", func() {
+		newNetworkApp(config.MainnetCosmosChainID, config.PQTestnetEVMChainID, nil)
 	})
+}
+
+func TestMainnetAppUsesItsOwnAuthority(t *testing.T) {
+	app := newNetworkApp(config.MainnetCosmosChainID, config.MainnetEVMChainID, nil)
+	require.Equal(t, config.MainnetAdministrativeMultisigAddress, app.BridgeKeeper.Authority())
+	upgradeAuthority, err := app.UpgradeKeeper.Authority(context.Background(), nil)
+	require.NoError(t, err)
+	require.Equal(t, config.MainnetAdministrativeMultisigAddress, upgradeAuthority.Address)
 }
 
 func TestMainnetGenesisRefusesTestnetMultisig(t *testing.T) {

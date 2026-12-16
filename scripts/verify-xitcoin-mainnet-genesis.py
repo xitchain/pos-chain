@@ -97,12 +97,18 @@ class Network:
     # accounts, keys and bridge identities must not be reused.
     compared_testnets: tuple
     # Expected administrative authority (validator_admission and
-    # validator_incentives), or None when it is decided at the ceremony; it
-    # must match evmd/config/network.go.
-    authority: str = None
+    # validator_incentives); it must match evmd/config/network.go.
+    authority: str
     # Opening limits of the bridge route (per transfer, per day, outstanding)
     # in axtc, or None when the network does not fix them here.
     bridge_limits: tuple = None
+    # Reviewed public addresses, or None when the network does not fix them
+    # here: bridge signers, bridge guardian, commission account, and the
+    # operator address of each validator moniker.
+    bridge_signers: tuple = None
+    bridge_guardian: str = None
+    fee_collector: str = None
+    operators: dict = None
 
 
 MAINNET = Network(
@@ -114,7 +120,21 @@ MAINNET = Network(
     foreign_chain_ids=("xitcoin-testnet",),
     compared_testnets=("xitcoin-testnet-v2-1", "xitcoin-testnet-pq-1"),
     # Same values as the Cronos vault (xitcoin-xtc/contracts).
-    bridge_limits=(25_000 * ATOMIC_PER_XTC, 100_000 * ATOMIC_PER_XTC, 42_000_000 * ATOMIC_PER_XTC),
+    bridge_limits=(1_500_000_000 * ATOMIC_PER_XTC, 1_500_000_000 * ATOMIC_PER_XTC, 5_250_000_000 * ATOMIC_PER_XTC),
+    authority="xtc1gf5cxrt0qf8ct340cmtv7ze7lgyhavwdwkkavq",
+    bridge_signers=(
+        "0x37b298596c0A4F7038a2EA4B60f43E9f39E4Ec32",
+        "0x46E246072fb4D248b189B766255A5eee9f6734c7",
+        "0x63f64F0fc4174694Ab109DAd783c5c21fC27eda2",
+    ),
+    bridge_guardian="0xE28F7b97c49dB7aac5ad0374125E26A2520edd21",
+    fee_collector="xtc1vtvg7qnmupdpv4ywjyvcqhs089zss837lgmh3y",
+    operators={
+        "Xitcoin Atlas": "xtcvaloper1t230nry9dzzk07jwnhzg6vy8c64ttu5xlgu5r8",
+        "Xitcoin Borealis": "xtcvaloper1xex2qm5zap65fwv4t2ap94qtrymz5d3dwxc9z0",
+        "Xitcoin Meridian": "xtcvaloper1fkgxp2p04ec7488jv3w3m96ae3e9f9ujzgjgg8",
+        "Xitcoin Zenith": "xtcvaloper1x33q43xrlud0ca64kw6py6wpphxdy7l73t34nu",
+    },
 )
 # xitcoin-testnet-pq-1 (evmd/config/network.go PQTestnet). Its genesis must
 # not reuse anything of xitcoin-testnet-v2-1, which keeps running.
@@ -357,6 +377,11 @@ def check_bridge_route(route, network):
                                or int(role, 16) in (0, 0xdead) for role in roles)
             or len({role.lower() for role in roles}) != 4):
         fail("bridge route must name three signers and a guardian, all distinct addresses")
+    if network.bridge_signers is not None and (
+            {role.lower() for role in roles[:3]} != {signer.lower() for signer in network.bridge_signers}):
+        fail(f"bridge.route_config.bridge_signers must be the reviewed {network.name} signers")
+    if network.bridge_guardian is not None and roles[3].lower() != network.bridge_guardian.lower():
+        fail(f"bridge.route_config.guardian must be {network.bridge_guardian} on {network.name}")
     if network.bridge_limits is not None:
         names = ("max_transfer_amount", "daily_limit", "max_outstanding_amount")
         for name, value in zip(names, network.bridge_limits):
@@ -431,6 +456,8 @@ def validate_bridge(bridge, expected_bootstrap, network=MAINNET):
     if (not isinstance(collector, str) or not re.fullmatch(r"xtc1[02-9ac-hj-np-z]{38}", collector)
             or collector == TESTNET_ADMINISTRATIVE_MULTISIG):
         fail(f"bridge.fee_params.fee_collector must be a {network.name} xtc1 account")
+    if network.fee_collector is not None and collector != network.fee_collector:
+        fail(f"bridge.fee_params.fee_collector must be {network.fee_collector} on {network.name}")
 
 
 def validate(candidate, testnets, expected_bootstrap, network=MAINNET):
@@ -567,6 +594,10 @@ def validate(candidate, testnets, expected_bootstrap, network=MAINNET):
         fail("validator identities are not distinct")
     if operators & test_operators:
         fail("candidate reuses testnet validator operator addresses")
+    if network.operators is not None and any(
+            network.operators[message["description"]["moniker"]] != message["validator_address"]
+            for message in (gentx["body"]["messages"][0] for gentx in gentxs)):
+        fail(f"a validator operator address is not the reviewed {network.name} address of its moniker")
     if consensus_keys & test_consensus_keys:
         fail("candidate reuses testnet consensus public keys")
     if signer_keys & test_signer_keys:
@@ -581,7 +612,7 @@ def validate(candidate, testnets, expected_bootstrap, network=MAINNET):
         authority = require(app, module, "authority")
         if not authority or authority in test_authorities | {TESTNET_ADMINISTRATIVE_MULTISIG}:
             fail(f"{module}.authority must be the reviewed {network.name} authority, not empty or the testnet multisig")
-        if network.authority is not None and authority != network.authority:
+        if authority != network.authority:
             fail(f"{module}.authority must be {network.authority} (evmd/config/network.go)")
     if admission["minimum_self_delegation"] != f"{ADMISSION_MINIMUM_SELF_DELEGATION_ATOMIC}axtc":
         fail("validator-admission minimum self-delegation is inconsistent")
