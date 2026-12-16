@@ -8,9 +8,8 @@ message, so a vote cannot move funds, change a parameter, add a validator or
 install a release, even if it passes. The accounts in charge of those actions
 (`docs/testnet-pq.md`) apply the result with their own signatures.
 
-Status: in the code, not yet installed on any network. It starts with the
-coordinated upgrade `xitcoin-community-votes-v1` on the testnet, and from
-genesis on mainnet.
+Status: open on the testnet since block 62851 (2026-12-15), with the coordinated
+upgrade `xitcoin-community-votes-v1`. Mainnet will have them from genesis.
 
 ## Rules
 
