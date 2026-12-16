@@ -232,9 +232,9 @@ class BridgeGenesisTest(unittest.TestCase):
             ({"bridge_signers": ["0x" + "1" * 40, "0x" + "2" * 40]}, "three signers"),
             ({"bridge_signers": None}, "three signers"),
             ({"guardian": "0x" + "0" * 40}, "all distinct"),
-            ({"max_transfer_amount": "1"}, "max_transfer_amount must be 25000 XTC"),
-            ({"daily_limit": "1"}, "daily_limit must be 100000 XTC"),
-            ({"max_outstanding_amount": "1001"}, "max_outstanding_amount must be 42000000 XTC"),
+            ({"max_transfer_amount": "1"}, "max_transfer_amount must be 1500000000 XTC"),
+            ({"daily_limit": "1"}, "daily_limit must be 1500000000 XTC"),
+            ({"max_outstanding_amount": "1001"}, "max_outstanding_amount must be 5250000000 XTC"),
         ):
             self.rejected(bridge_genesis(route_config=route_config(**change)), message)
 

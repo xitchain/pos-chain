@@ -114,7 +114,7 @@ MAINNET = Network(
     foreign_chain_ids=("xitcoin-testnet",),
     compared_testnets=("xitcoin-testnet-v2-1", "xitcoin-testnet-pq-1"),
     # Same values as the Cronos vault (xitcoin-xtc/contracts).
-    bridge_limits=(25_000 * ATOMIC_PER_XTC, 100_000 * ATOMIC_PER_XTC, 42_000_000 * ATOMIC_PER_XTC),
+    bridge_limits=(1_500_000_000 * ATOMIC_PER_XTC, 1_500_000_000 * ATOMIC_PER_XTC, 5_250_000_000 * ATOMIC_PER_XTC),
 )
 # xitcoin-testnet-pq-1 (evmd/config/network.go PQTestnet). Its genesis must
 # not reuse anything of xitcoin-testnet-v2-1, which keeps running.
