@@ -11,16 +11,22 @@ func TestNetworkAuthorities(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, TestnetAdministrativeMultisigAddress, authority)
 
-	// Mainnet values are not decided: the mainnet chain ID is refused.
-	_, err = AdministrativeAuthority(MainnetCosmosChainID)
-	require.ErrorContains(t, err, "not configured")
+	authority, err = AdministrativeAuthority(MainnetCosmosChainID)
+	require.NoError(t, err)
+	require.Equal(t, MainnetAdministrativeMultisigAddress, authority)
 
-	// The testnet multisig can never become the mainnet authority.
+	// Without an authority the mainnet chain ID is refused, and a testnet
+	// multisig can never become the mainnet authority.
 	saved := Mainnet
 	t.Cleanup(func() { Mainnet = saved })
-	Mainnet.AdministrativeAuthority = TestnetAdministrativeMultisigAddress
+	Mainnet.AdministrativeAuthority = ""
 	_, err = AdministrativeAuthority(MainnetCosmosChainID)
-	require.ErrorContains(t, err, "must not use the testnet administrative multisig")
+	require.ErrorContains(t, err, "not configured")
+	for _, testnet := range []string{TestnetAdministrativeMultisigAddress, PQTestnetAdministrativeMultisigAddress} {
+		Mainnet.AdministrativeAuthority = testnet
+		_, err = AdministrativeAuthority(MainnetCosmosChainID)
+		require.ErrorContains(t, err, "must not use the testnet administrative multisig")
+	}
 
 	// Development and test chains keep the previous default.
 	authority, err = AdministrativeAuthority("xitcoin-local-1")

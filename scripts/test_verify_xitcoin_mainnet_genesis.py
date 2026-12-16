@@ -182,7 +182,7 @@ class IBCClosedTest(unittest.TestCase):
 
 MAINNET_VAULT = "0x1c94273C0b199b139D82da3786C9eCbE189D5919"
 MAINNET_FEES = {"fee_bps": 10, "min_outbound_fee": "1000000000000000000",
-                "fee_collector": "xtc1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq9q7xmn"}
+                "fee_collector": VERIFY.MAINNET.fee_collector}
 
 
 TESTNET_PQ_ROLES = ["0x6d1a4d2b90b3ea69d36c0231fe9d482ffeb1574e", "0x1a637ffcd288511005eacceb8cbbd180a8b23df2",
@@ -193,7 +193,7 @@ def route_config(network=None, **extra):
     network = network or VERIFY.MAINNET
     limits = network.bridge_limits or (1000, 1000, 1000)
     return {"enabled": False, "source_chain_id": network.cronos_chain_id, "route_id": network.bridge_route_id,
-            "bridge_signers": ["0x" + digit * 40 for digit in "123"], "guardian": "0x" + "4" * 40,
+            "bridge_signers": list(VERIFY.MAINNET.bridge_signers), "guardian": VERIFY.MAINNET.bridge_guardian,
             "max_transfer_amount": str(limits[0]), "daily_limit": str(limits[1]),
             "max_outstanding_amount": str(limits[2]), **extra}
 
@@ -228,7 +228,9 @@ class BridgeGenesisTest(unittest.TestCase):
         for change, message in (
             ({"route_id": VERIFY.TESTNET_PQ.bridge_route_id}, "route_id must be"),
             ({"route_id": None}, "route_id must be"),
-            ({"guardian": "0x" + "1" * 40}, "all distinct"),
+            ({"guardian": VERIFY.MAINNET.bridge_signers[0]}, "all distinct"),
+            ({"guardian": "0x" + "1" * 40}, "guardian must be 0xE28F"),
+            ({"bridge_signers": [*VERIFY.MAINNET.bridge_signers[:2], "0x" + "1" * 40]}, "reviewed mainnet signers"),
             ({"bridge_signers": ["0x" + "1" * 40, "0x" + "2" * 40]}, "three signers"),
             ({"bridge_signers": None}, "three signers"),
             ({"guardian": "0x" + "0" * 40}, "all distinct"),
@@ -247,7 +249,7 @@ class BridgeGenesisTest(unittest.TestCase):
         for minimum in (None, "0", "1", 10**18, "01000000000000000000"):
             self.rejected(bridge_genesis(fee_params={**MAINNET_FEES, "min_outbound_fee": minimum}), "1 XTC")
         for collector in (None, "", "cosmos1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqnrql8a", "0x" + "fe" * 20,
-                          VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG, "xtc1short"):
+                          VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG, "xtc1short", "xtc1" + "q" * 38):
             self.rejected(bridge_genesis(fee_params={**MAINNET_FEES, "fee_collector": collector}), "fee_collector")
 
     def test_nothing_pre_consumed(self):
@@ -357,18 +359,27 @@ class NetworkTest(unittest.TestCase):
         self.assertEqual(set(VERIFY.NETWORKS), {"mainnet", "testnet-pq"})
         self.assertEqual(VERIFY.MAINNET.chain_id, "xitcoin")
         self.assertEqual(VERIFY.MAINNET.cronos_chain_id, "25")
-        self.assertIsNone(VERIFY.MAINNET.authority)
         self.assertEqual(VERIFY.TESTNET_PQ.cronos_chain_id, "338")
 
-    def test_testnet_pq_matches_node_configuration(self):
+    def test_networks_match_node_configuration(self):
         # The verifier and evmd/config/network.go must agree on the identity
-        # and the authority of xitcoin-testnet-pq-1.
+        # and the authority of each network.
         source = (self.ROOT / "evmd/config/network.go").read_text()
-        chain_id = re.search(r'PQTestnetCosmosChainID\s*=\s*"([^"]+)"', source).group(1)
-        authority = re.search(r'PQTestnetAdministrativeMultisigAddress\s*=\s*"([^"]+)"', source).group(1)
-        self.assertEqual(VERIFY.TESTNET_PQ.chain_id, chain_id)
-        self.assertEqual(VERIFY.TESTNET_PQ.authority, authority)
-        self.assertNotEqual(authority, VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG)
+        for prefix, network in (("PQTestnet", VERIFY.TESTNET_PQ), ("Mainnet", VERIFY.MAINNET)):
+            chain_id = re.search(rf'\b{prefix}CosmosChainID\s*=\s*"([^"]+)"', source).group(1)
+            authority = re.search(rf'\b{prefix}AdministrativeMultisigAddress\s*=\s*"([^"]+)"', source).group(1)
+            self.assertEqual(network.chain_id, chain_id)
+            self.assertEqual(network.authority, authority)
+            self.assertNotEqual(authority, VERIFY.TESTNET_ADMINISTRATIVE_MULTISIG)
+        self.assertNotEqual(VERIFY.MAINNET.authority, VERIFY.TESTNET_PQ.authority)
+
+    def test_mainnet_addresses(self):
+        mainnet = VERIFY.MAINNET
+        self.assertEqual(set(mainnet.operators), VERIFY.EXPECTED_MONIKERS)
+        self.assertEqual(len(set(mainnet.operators.values())), 4)
+        roles = {role.lower() for role in (*mainnet.bridge_signers, mainnet.bridge_guardian)}
+        self.assertEqual(len(roles), 4)
+        self.assertFalse(roles & set(TESTNET_PQ_ROLES))
 
     def test_bridge_follows_network(self):
         pq = bridge_genesis(route_config=route_config(VERIFY.TESTNET_PQ),
@@ -408,7 +419,7 @@ class RehearsalGenesisTest(unittest.TestCase):
             VERIFY.validate(self.candidate, self.testnets, REHEARSAL_BOOTSTRAP)
         self.assertIn("chain ID must be xitcoin", str(raised.exception))
 
-    def mainnet_candidate(self, authority="xtc1" + "q" * 38):
+    def mainnet_candidate(self, authority=VERIFY.MAINNET.authority):
         """The rehearsal genesis with the identity and amounts of the mainnet."""
         bootstrap = 41_000_000 * VERIFY.ATOMIC_PER_XTC
         text = json.dumps(self.candidate).replace(VERIFY.TESTNET_PQ.chain_id, "xitcoin")
@@ -419,6 +430,10 @@ class RehearsalGenesisTest(unittest.TestCase):
         app["bank"]["balances"] = [{"address": app["bank"]["balances"][0]["address"], "coins": coins}]
         app["bridge"] = bridge_genesis(outstanding_amount=str(bootstrap))
         app["gov"]["params"].update(VERIFY.COMMUNITY_VOTE_PARAMS)
+        for gentx in app["genutil"]["gen_txs"]:
+            message = gentx["body"]["messages"][0]
+            message["validator_address"] = VERIFY.MAINNET.operators[message["description"]["moniker"]]
+        app["validator_admission"]["approved_validators"] = sorted(VERIFY.MAINNET.operators.values())
         return candidate, bootstrap
 
     def test_mainnet_against_every_testnet(self):
@@ -442,7 +457,14 @@ class RehearsalGenesisTest(unittest.TestCase):
         reused["app_state"]["bridge"]["route_config"]["bridge_signers"][0] = TESTNET_PQ_ROLES[0]
         with self.assertRaises(AssertionError) as raised:
             VERIFY.validate(reused, testnets, bootstrap)
-        self.assertIn("testnet bridge signer", str(raised.exception))
+        self.assertIn("reviewed mainnet signers", str(raised.exception))
+        # Two validators that swapped their operator addresses are refused.
+        swapped, _ = self.mainnet_candidate()
+        first, second = (gentx["body"]["messages"][0] for gentx in swapped["app_state"]["genutil"]["gen_txs"][:2])
+        first["validator_address"], second["validator_address"] = second["validator_address"], first["validator_address"]
+        with self.assertRaises(AssertionError) as raised:
+            VERIFY.validate(swapped, testnets, bootstrap)
+        self.assertIn("address of its moniker", str(raised.exception))
 
     def test_changes_are_refused(self):
         cases = [

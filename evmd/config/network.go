@@ -41,6 +41,10 @@ const (
 
 	MainnetCosmosChainID        = "xitcoin"
 	MainnetEVMChainID    uint64 = 101088
+	// MainnetAdministrativeMultisigAddress is the public 2-of-3
+	// administrative authority of the mainnet. Its three keys are used on no
+	// other network and are never embedded in the application.
+	MainnetAdministrativeMultisigAddress = "xtc1gf5cxrt0qf8ct340cmtv7ze7lgyhavwdwkkavq"
 )
 
 var (
@@ -61,13 +65,12 @@ var (
 		AdministrativeAuthority: PQTestnetAdministrativeMultisigAddress,
 	}
 
-	// Mainnet authorities are decided before launch. Until they are set
-	// here, this release refuses to run the mainnet chain ID.
+	// Mainnet is the production network.
 	Mainnet = Network{
 		Name:                    "Xitcoin",
 		CosmosChainID:           MainnetCosmosChainID,
 		EVMChainID:              MainnetEVMChainID,
-		AdministrativeAuthority: "",
+		AdministrativeAuthority: MainnetAdministrativeMultisigAddress,
 	}
 )
 
@@ -87,8 +90,8 @@ func KnownNetwork(chainID string) (Network, bool) {
 
 // AdministrativeAuthority returns the administrative authority for chainID.
 //
-// Public networks use their own value. The mainnet chain ID is refused while
-// its authority is undecided, and it can never use the testnet multisig.
+// Public networks use their own value. A network without an authority is
+// refused, and the mainnet can never use a testnet multisig.
 // Other chain IDs (local development and test chains) keep the previous
 // default, the testnet multisig, so their behaviour does not change.
 func AdministrativeAuthority(chainID string) (string, error) {
@@ -99,7 +102,8 @@ func AdministrativeAuthority(chainID string) (string, error) {
 	if network.AdministrativeAuthority == "" {
 		return "", fmt.Errorf("%s (%s): administrative authority is not configured in this release", network.Name, network.CosmosChainID)
 	}
-	if network.CosmosChainID != TestnetCosmosChainID && network.AdministrativeAuthority == TestnetAdministrativeMultisigAddress {
+	if network.CosmosChainID != TestnetCosmosChainID && network.AdministrativeAuthority == TestnetAdministrativeMultisigAddress ||
+		network.CosmosChainID == MainnetCosmosChainID && network.AdministrativeAuthority == PQTestnetAdministrativeMultisigAddress {
 		return "", fmt.Errorf("%s must not use the testnet administrative multisig", network.Name)
 	}
 	return network.AdministrativeAuthority, nil
