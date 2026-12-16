@@ -36,6 +36,7 @@
 
 ### FEATURES
 
+- `scripts/verify-xitcoin-mainnet-genesis.py` pins the transaction fees and the block size of the mainnet genesis: floor price and opening base fee of 10,000 gwei, 40,000,000 gas and 4 MiB per block.
 - Mainnet identity: the 2-of-3 administrative authority `xtc1gf5cxrt0qf8ct340cmtv7ze7lgyhavwdwkkavq` is compiled into the binary (`evmd/config/network.go`), and `scripts/verify-xitcoin-mainnet-genesis.py` pins the authority, bridge signers, guardian, commission account and validator operators of the mainnet genesis.
 - `scripts/verify-xitcoin-mainnet-genesis.py` compares a mainnet candidate with every published testnet by default (`--testnet-genesis` is repeatable), pins the bridge route ID and opening limits, requires distinct bridge roles and refuses the bridge identities of a testnet. Testnet releases ship the `xitcoin-testnet-pq-1` genesis.
 - New public test network `xitcoin-testnet-pq-1` (EVM chain ID 101090), with ML-DSA-65 validators from genesis, run alongside `xitcoin-testnet-v2-1` as the rehearsal of the mainnet launch: compiled-in identity and 2-of-3 administrative authority `xtc14eyqufw6lmaz9zc36zmr76srz9j8kram6j8f03` (`evmd/config/network.go`); a node refuses another EVM chain ID and a genesis that keeps the `xitcoin-testnet-v2-1` multisig as an authority. `scripts/verify-xitcoin-mainnet-genesis.py --network testnet-pq` applies the mainnet genesis rules to it. See `docs/testnet-pq.md`.

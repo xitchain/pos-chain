@@ -430,6 +430,10 @@ class RehearsalGenesisTest(unittest.TestCase):
         app["bank"]["balances"] = [{"address": app["bank"]["balances"][0]["address"], "coins": coins}]
         app["bridge"] = bridge_genesis(outstanding_amount=str(bootstrap))
         app["gov"]["params"].update(VERIFY.COMMUNITY_VOTE_PARAMS)
+        price = f"{VERIFY.MIN_GAS_PRICE_ATOMIC}.000000000000000000"
+        app["feemarket"]["params"].update(min_gas_price=price, base_fee=price)
+        candidate["consensus"]["params"]["block"] = {
+            "max_bytes": str(VERIFY.BLOCK_MAX_BYTES), "max_gas": str(VERIFY.BLOCK_MAX_GAS)}
         for gentx in app["genutil"]["gen_txs"]:
             message = gentx["body"]["messages"][0]
             message["validator_address"] = VERIFY.MAINNET.operators[message["description"]["moniker"]]
@@ -465,6 +469,27 @@ class RehearsalGenesisTest(unittest.TestCase):
         with self.assertRaises(AssertionError) as raised:
             VERIFY.validate(swapped, testnets, bootstrap)
         self.assertIn("address of its moniker", str(raised.exception))
+
+    def test_mainnet_fees_and_block_size(self):
+        testnets = [VERIFY.load_json(TESTNET_V2.parents[1] / chain_id / "genesis.json")
+                    for chain_id in VERIFY.MAINNET.compared_testnets]
+        feemarket, block = ("app_state", "feemarket", "params"), ("consensus", "params", "block")
+        for path, name, value, message in (
+            (feemarket, "min_gas_price", "0.000000000000000000", "min_gas_price"),
+            (feemarket, "base_fee", "1000000000.000000000000000000", "base_fee"),
+            (feemarket, "no_base_fee", True, "from the first block"),
+            (feemarket, "enable_height", "10", "from the first block"),
+            (feemarket, "elasticity_multiplier", 0, "elasticity_multiplier"),
+            (feemarket, "min_gas_multiplier", "0.000000000000000000", "min_gas_multiplier"),
+            (block, "max_gas", "-1", "params.block"),
+            (block, "max_bytes", "22020096", "params.block"),
+            (("consensus", "params", "evidence"), "max_bytes", "22020096", "evidence.max_bytes"),
+        ):
+            candidate, bootstrap = self.mainnet_candidate()
+            VERIFY.require(candidate, *path)[name] = value
+            with self.assertRaises(AssertionError, msg=name) as raised:
+                VERIFY.validate(candidate, testnets, bootstrap)
+            self.assertIn(message, str(raised.exception), name)
 
     def test_changes_are_refused(self):
         cases = [
