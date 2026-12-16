@@ -66,6 +66,12 @@ COMMUNITY_VOTE_PARAMS = {
     "expedited_voting_period": "259200s",
     "min_initial_deposit_ratio": "1",
 }
+# Transaction fees and block size of mainnet. A floor price and a gas limit
+# are both needed: with max_gas -1 the base fee only falls, down to free
+# transactions. 10,000 gwei is 0.21 XTC for a plain transfer.
+MIN_GAS_PRICE_ATOMIC = 10_000 * 10**9
+BLOCK_MAX_GAS = 40_000_000
+BLOCK_MAX_BYTES = 4 * 1024 * 1024
 # Bridge commission (x/bridge/types/fees.go): 0.10 %, at least 1 XTC outbound,
 # paid by the client to the fee collector.
 BRIDGE_FEE_BPS = 10
@@ -209,6 +215,26 @@ def check_community_votes(candidate):
             value = value and str(Decimal(value).normalize())
         if value != expected:
             fail(f"gov.params.{name} must be {expected}")
+
+
+def check_fees_and_block_size(candidate):
+    """Transactions are never free and blocks are bounded."""
+    params = require(candidate, "app_state", "feemarket", "params")
+    for name in ("min_gas_price", "base_fee"):
+        if Decimal(params.get(name) or 0) != MIN_GAS_PRICE_ATOMIC:
+            fail(f"feemarket.params.{name} must be {MIN_GAS_PRICE_ATOMIC} axtc")
+    if params.get("no_base_fee") is not False or str(params.get("enable_height")) != "0":
+        fail("feemarket base fee must be active from the first block")
+    if (params.get("elasticity_multiplier"), params.get("base_fee_change_denominator")) != (2, 8):
+        fail("feemarket elasticity_multiplier must be 2 and base_fee_change_denominator 8")
+    if Decimal(params.get("min_gas_multiplier") or 0) != Decimal("0.5"):
+        fail("feemarket.params.min_gas_multiplier must be 0.5")
+    block = require(candidate, "consensus", "params", "block")
+    expected = {"max_bytes": str(BLOCK_MAX_BYTES), "max_gas": str(BLOCK_MAX_GAS)}
+    if block != expected:
+        fail(f"consensus.params.block must be {expected}")
+    if int(require(candidate, "consensus", "params", "evidence", "max_bytes")) > BLOCK_MAX_BYTES:
+        fail("consensus evidence.max_bytes must fit in a block")
 
 
 def check_ibc_closed(candidate):
@@ -481,6 +507,7 @@ def validate(candidate, testnets, expected_bootstrap, network=MAINNET):
     # xitcoin-testnet-pq-1 gets its terms from the upgrade, not its genesis.
     if network is MAINNET:
         check_community_votes(candidate)
+        check_fees_and_block_size(candidate)
 
     app = require(candidate, "app_state")
     validate_bridge(require(app, "bridge"), expected_bootstrap, network)
